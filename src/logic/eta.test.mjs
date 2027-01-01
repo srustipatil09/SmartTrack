@@ -52,6 +52,10 @@ test('calculates route-distance ETA and rounds to approximate minutes', () => {
 
 test('does not return an ETA for a stale position', () => {
   assert.deepEqual(
+    calculateEta(input({ positionCapturedAt: now - policy.maxPositionAgeMs })),
+    { status: 'unavailable', reason: 'position-stale' },
+  );
+  assert.deepEqual(
     calculateEta(input({ positionCapturedAt: now - policy.maxPositionAgeMs - 1 })),
     { status: 'unavailable', reason: 'position-stale' },
   );

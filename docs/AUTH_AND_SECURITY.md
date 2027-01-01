@@ -1,12 +1,12 @@
 # SmartTrack Authentication and Security Plan
 
-Status: planning only. No auth configuration or security migration has been applied.
+Status: Seven migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`; owner-reported database tests passed 82/82 foundation and 41/41 transportation assertions with cleanup confirmed. No Auth users were created. The app now uses a Supabase publishable key and Expo SecureStore-backed session persistence, restores Auth sessions, and resolves role/eligibility through `get_my_authorization()`. App integration is local and unverified against a provisioned account. Maintainer provisioning links an existing Auth identity to a trusted driver profile but does not create Auth users or enable signup. Student signup remains closed pending an approved exact domain and project-environment configuration.
 
 ## Authentication model
 
 Use Supabase Auth email/password for one Android application.
 
-- Students use public signup, but the exact college domain allow-list and email delivery must be supplied and configured.
+- Student signup remains disabled in the application and hosted project until the exact college domain allow-list, email delivery and profile lifecycle are approved.
 - Drivers have no public signup. Drivers are created and enabled by a restricted maintainer process.
 - The backend derives role and eligibility from `account_profiles`, never from an app-selected role or editable profile claim.
 - Email verification is required for restricted student reads and student signup eligibility.
@@ -35,37 +35,88 @@ Lookalike domains, uppercase normalization, multiple `@` characters and suffix t
 - Client role/profile updates cannot change `role`, `enabled`, or `college_verified`.
 - Provisioning credentials and a service role key, if used, stay in restricted maintainer tooling and not in the Android application.
 
+## First-maintainer bootstrap procedure (review only)
+
+This procedure is not automated and has not been executed. It is intentionally limited to the approved development project; production must use a separately reviewed project-specific procedure.
+
+1. The project owner creates one Auth user through the Supabase Dashboard for `bdinqnoxrguzkkqrdesp`, verifies control of that email, and keeps public signup disabled. Do not copy the password into source, scripts, issue comments, or application configuration.
+2. Record the Auth user's UUID from the Dashboard and have a second authorized reviewer confirm both the UUID and the target project reference before any database operation.
+3. In the Dashboard SQL Editor, verify the project name/reference and confirm the execution role is `postgres`. Review and replace the UUID placeholder below only after the second reviewer confirms the identity. In one transaction, insert exactly one `account_profiles` row for that existing confirmed Auth identity. Do not alter `auth.users` directly and do not use a client-supplied role.
+
+```sql
+BEGIN;
+
+DO $bootstrap$
+DECLARE
+  v_auth_user_id uuid := '<REPLACE_WITH_REVIEWED_AUTH_USER_UUID>'::uuid;
+BEGIN
+  IF current_user <> 'postgres' THEN
+    RAISE EXCEPTION 'Bootstrap must run as postgres';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM auth.users AS auth_user
+    WHERE auth_user.id = v_auth_user_id
+      AND auth_user.email_confirmed_at IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'Reviewed confirmed Auth user was not found';
+  END IF;
+  IF EXISTS (
+    SELECT 1
+    FROM public.account_profiles AS profile
+    WHERE profile.id = v_auth_user_id
+  ) THEN
+    RAISE EXCEPTION 'Auth user already has an account profile';
+  END IF;
+
+  INSERT INTO public.account_profiles (
+    id, role, enabled, college_verified
+  )
+  VALUES (v_auth_user_id, 'maintainer', true, false);
+END;
+$bootstrap$;
+
+COMMIT;
+```
+
+The placeholder intentionally is not a valid UUID. Do not run this snippet until the project, identity, executor role and reviewer approval are confirmed.
+4. Commit only after the insert affects exactly one row. Otherwise roll back. Verify the resulting account by signing in through the Android client and confirming `get_my_authorization()` returns the caller's own maintainer role. Do not run broad grants or change `service_role` privileges.
+5. After verification, the maintainer performs operational tasks only through existing maintainer RPCs and reviewed scripts. No administrator UI is created.
+
+The exact SQL and account identity require a separate owner/reviewer approval before execution. No bootstrap account or SQL fixture is included in this repository.
+
 ## Role resolution
 
-The app calls a trusted RPC equivalent to `get_my_authorization`, which returns only:
+The app calls the trusted `get_my_authorization()` RPC, which returns only the caller's row:
 
 ```text
 profile_id
 role
 enabled
-verified_student
-demo_environment_allowed
+email_verified
+student_college_verified
+environment
 ```
 
-Role is resolved from `account_profiles` and email verification state in the database. The app may use the result to navigate but cannot treat navigation or local state as authorization.
+Role is resolved from `account_profiles` and email verification state in the database. No profile produces zero rows; the client maps that response to `ACCOUNT_PROFILE_MISSING`. A disabled account receives `enabled = false` and must remain outside protected flows; protected RPCs independently reject it with `ACCOUNT_DISABLED`. The app may use the result to navigate but cannot treat navigation or local state as authorization.
 
 ## Session management
 
-- Use Expo SecureStore with the SDK 58-compatible recommended package `~58.0.4` only after package approval.
+- Use Expo SecureStore with the installed SDK 58-compatible package `~58.0.4`.
 - Expo SecureStore is compatible with the existing Expo SDK 58 baseline and stores Android values in Android Keystore-backed SharedPreferences.
 - Store the Supabase access and refresh session as an encrypted key-value session record. Do not store plaintext passwords or service-role credentials.
 - Supabase session JSON can exceed the historically limited small payload sizes; persist with a native-write error fallback that requires re-authentication rather than silently splitting or corrupting session data.
-- Configure Android automatic backup explicitly. The recommended initial implementation is `configureAndroidBackup: false` pending privacy/backup approval, because auth sessions should not silently restore to an unintended device state.
-- On every app start, read the stored session, validate expiration, refresh if approved and call `get_my_authorization`.
+- Android automatic backup is explicitly disabled for SecureStore data with `configureAndroidBackup: false`.
+- On app start, Supabase restores the encrypted stored session, refreshes tokens while the app is active, and the app calls `get_my_authorization` before rendering a role experience.
 - On logout, delete all session keys and pending trip/local location state.
 - On secure-storage read/write failure, enter a signed-out recovery state and require login; do not continue as an authenticated role.
-- Restore session from an approved secure Android persistence adapter.
+- The Expo SecureStore adapter is implemented locally; native-device persistence and session refresh still require Android build/device validation.
 - Session expiry must return to login/recovery.
 - Logout must stop all pending local real-GPS collection and invalidate local trip state.
 - An account change or authorization loss must reconcile server state and prevent old-trip location writes.
 - Pending completion state remains local and must be retried through authenticated RPCs.
 
-The exact secure session-storage package remains TBD until package approval.
+The Supabase client accepts only the approved development project URL and a `sb_publishable_` public key. Its session adapter stores session data through Expo SecureStore; no password or privileged key is persisted. Storage failures are surfaced and require sign-in again.
 
 ## Password recovery
 
@@ -135,8 +186,7 @@ All app-callable RPC functions must `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC,
 
 ### `routes` and `route_points` / `stops`
 
-- Student SELECT: enabled route/point/stop records in the authorized environment.
-- Enabled-driver SELECT: permitted assigned route only.
+- Student and enabled-driver SELECT: route metadata, geometry, and stops only for enabled routes currently assigned to enabled buses in the authorized demo environment.
 - No direct mutation from the app.
 
 ### `reservations`
@@ -196,6 +246,8 @@ All app-callable RPC functions must `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC,
 - Simulation location writes use a demo-only `trip_mode = simulation` and are isolated from production bus IDs.
 - Real location writes are prohibited for simulation trips and vice versa.
 - Late locations cannot replace a newer `captured_at`.
+- Initial demo policy uses a 5-second collection interval, rejects new captures at least 30 seconds old, marks positions stale at 30 seconds, and marks tracking unavailable at 60 seconds. A repeated idempotency key returns its prior receipt before stale-age rejection.
+- The client may collect driver GPS only after authorized active-trip start and must stop local collection immediately on trip end or authorization/permission loss. Student location is never collected.
 - Terminal trips reject subsequent writes.
 - Student projections exclude driver identity and private operational metadata.
 

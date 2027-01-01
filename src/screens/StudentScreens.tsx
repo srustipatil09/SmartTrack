@@ -16,11 +16,14 @@ import {
   mockBusRoutes,
   mockDriverTracking,
   mockEtaPolicy,
-  mockFreshnessPolicy,
   mockReservations,
   mockTrips,
 } from '../data/mockData';
 import { calculateEta } from '../logic/eta';
+import {
+  demoTrackingFreshnessPolicy,
+  getTrackingFreshness,
+} from '../logic/trackingFreshness';
 import type { Route } from '../models/smartTrack';
 import { ProfileScreen } from './ProfileScreen';
 import { colors } from '../theme/tokens';
@@ -148,7 +151,7 @@ type StudentTrackingProps = {
 };
 
 function StudentTracking({ busNumber, onSwitchBus }: StudentTrackingProps) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const routeId = mockBusRoutes[busNumber];
   const route = getRouteById(routeId) ?? null;
   const [selectedStopId, setSelectedStopId] = useState(
@@ -174,15 +177,22 @@ function StudentTracking({ busNumber, onSwitchBus }: StudentTrackingProps) {
       }),
     [now, route, selectedStop, trip],
   );
-  const positionAgeMs = now - mockDriverTracking.capturedAt;
+  const freshness = getTrackingFreshness({
+    tripActive: trip?.state === 'active',
+    capturedAt: mockDriverTracking.capturedAt,
+    now,
+    policy: demoTrackingFreshnessPolicy,
+  });
   const trackingState =
-    trip?.state !== 'active'
+    freshness === 'inactive'
       ? { label: 'Inactive • Trip ended (mock)', kind: 'inactive' as const }
-      : positionAgeMs <= mockFreshnessPolicy.delayedAfterMs
-        ? { label: 'Recent mock position • Not live', kind: 'simulation' as const }
-        : positionAgeMs <= mockFreshnessPolicy.offlineAfterMs
-          ? { label: 'Signal delayed (mock fixture)', kind: 'warning' as const }
-          : { label: 'Offline • Last known mock position', kind: 'inactive' as const };
+      : freshness === 'waiting'
+        ? { label: 'Waiting for first mock position', kind: 'warning' as const }
+        : freshness === 'fresh'
+          ? { label: 'Recent mock position • Not live', kind: 'simulation' as const }
+          : freshness === 'stale'
+            ? { label: 'Signal delayed (mock fixture)', kind: 'warning' as const }
+            : { label: 'Offline • Last known mock position', kind: 'inactive' as const };
   const reservation = mockReservations.find((item) => item.busNumber === busNumber);
 
   return (

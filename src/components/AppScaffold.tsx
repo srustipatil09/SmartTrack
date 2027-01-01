@@ -16,6 +16,7 @@ export type AppTab = {
 type AppScaffoldProps = PropsWithChildren<{
   title: string;
   subtitle: string;
+  footerLabel?: string;
   tabs: AppTab[];
   activeTab: string;
   onSelectTab: (tab: string) => void;
@@ -24,6 +25,7 @@ type AppScaffoldProps = PropsWithChildren<{
 export function AppScaffold({
   title,
   subtitle,
+  footerLabel = 'MOCK DATA - No account, GPS, reservation, or backend service is connected.',
   tabs,
   activeTab,
   onSelectTab,
@@ -44,7 +46,7 @@ export function AppScaffold({
       >
         {children}
         <Text style={styles.mockNotice}>
-          MOCK DATA - No account, GPS, reservation, or backend service is connected.
+          {footerLabel}
         </Text>
       </ScrollView>
       <View accessibilityRole="tablist" style={styles.tabs}>

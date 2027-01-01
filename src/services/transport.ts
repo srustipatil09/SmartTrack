@@ -1,0 +1,264 @@
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import type { Coordinate, Route } from '../models/smartTrack';
+import { supabaseClient } from './supabase';
+import {
+  parseDriverTripState,
+  parsePermittedBus,
+  parseRoutePoint,
+  parseRouteStop,
+  parseTrackingProjection,
+  type DriverTripState,
+  type PermittedBus,
+  type TrackingProjection,
+} from './transportContracts';
+
+export { userSafeTransportError } from './transportContracts';
+export type {
+  DriverTripState,
+  PermittedBus,
+  TrackingProjection,
+} from './transportContracts';
+
+function getClient() {
+  if (!supabaseClient) {
+    throw new Error('Supabase is not configured for this app build.');
+  }
+  return supabaseClient;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function resultRows(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return value === null || value === undefined ? [] : [value];
+}
+
+function requireText(row: Record<string, unknown>, key: string): string {
+  const value = row[key];
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error('The SmartTrack service returned invalid data.');
+  }
+  return value;
+}
+
+export async function listPermittedBuses(
+  search = '',
+): Promise<PermittedBus[]> {
+  const { data, error } = await getClient().rpc('list_permitted_buses', {
+    p_search: search.trim() || null,
+  });
+  if (error) {
+    throw error;
+  }
+  return resultRows(data).map(parsePermittedBus);
+}
+
+export async function getRouteDetails(routeId: string): Promise<Route> {
+  const client = getClient();
+  const [routeResult, pointsResult, stopsResult] = await Promise.all([
+    client
+      .from('routes')
+      .select('id,name,direction,origin,destination,environment,enabled')
+      .eq('id', routeId)
+      .maybeSingle(),
+    client
+      .from('route_points')
+      .select('sequence,latitude,longitude')
+      .eq('route_id', routeId)
+      .order('sequence'),
+    client
+      .from('stops')
+      .select('id,name,sequence,latitude,longitude')
+      .eq('route_id', routeId)
+      .eq('enabled', true)
+      .order('sequence'),
+  ]);
+  if (routeResult.error) throw routeResult.error;
+  if (pointsResult.error) throw pointsResult.error;
+  if (stopsResult.error) throw stopsResult.error;
+  const routeRow = objectRecord(routeResult.data);
+  if (
+    !routeRow ||
+    routeRow.environment !== 'demo' ||
+    routeRow.enabled !== true
+  ) {
+    throw new Error('Route details are unavailable.');
+  }
+  const geometry = resultRows(pointsResult.data).map(parseRoutePoint);
+  const stops = resultRows(stopsResult.data).map(parseRouteStop);
+  return {
+    id: requireText(routeRow, 'id'),
+    name: requireText(routeRow, 'name'),
+    direction: requireText(routeRow, 'direction'),
+    origin: requireText(routeRow, 'origin'),
+    destination: requireText(routeRow, 'destination'),
+    geometry,
+    stops,
+  };
+}
+
+export async function getTrackingProjection(
+  busId: string,
+): Promise<TrackingProjection | null> {
+  const { data, error } = await getClient()
+    .from('student_bus_tracking')
+    .select(
+      'bus_id,active_trip,latitude,longitude,captured_at,received_at,mode,speed_kmh',
+    )
+    .eq('bus_id', busId)
+    .maybeSingle();
+  if (error) throw error;
+  const row = objectRecord(data);
+  if (!row) return null;
+  return parseTrackingProjection(row);
+}
+
+export async function subscribeToTracking(
+  busId: string,
+  onChange: (projection: TrackingProjection) => void,
+  onSubscribed?: () => void,
+  onSubscriptionError?: () => void,
+): Promise<() => Promise<void>> {
+  const client = getClient();
+  const channel: RealtimeChannel = client
+    .channel(`student-tracking-${busId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'student_bus_tracking',
+        filter: `bus_id=eq.${busId}`,
+      },
+      (payload) => {
+        const row = objectRecord(payload.new);
+        if (!row) return;
+        onChange(parseTrackingProjection(row, busId));
+      },
+    )
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        onSubscribed?.();
+      } else if (
+        status === 'CHANNEL_ERROR' ||
+        status === 'TIMED_OUT' ||
+        status === 'CLOSED'
+      ) {
+        onSubscriptionError?.();
+      }
+    });
+  return async () => {
+    await client.removeChannel(channel);
+  };
+}
+
+export async function reconcileDriverState(): Promise<DriverTripState | null> {
+  const { data, error } = await getClient().rpc('reconcile_my_trip_state');
+  if (error) throw error;
+  const value = resultRows(data)[0];
+  return value === undefined ? null : parseDriverTripState(value);
+}
+
+async function callMutation<T>(
+  name:
+    | 'reserve_bus'
+    | 'cancel_reservation'
+    | 'start_trip'
+    | 'end_trip'
+    | 'upload_trip_location',
+  args: Record<string, unknown>,
+  parse: (row: Record<string, unknown>) => T,
+): Promise<T> {
+  const { data, error } = await getClient().rpc(name, args);
+  if (error) throw error;
+  const row = objectRecord(resultRows(data)[0]);
+  if (!row) {
+    throw new Error('The SmartTrack service returned an empty response.');
+  }
+  return parse(row);
+}
+
+export function reserveBus(busId: string, requestId: string) {
+  return callMutation(
+    'reserve_bus',
+    { p_bus_id: busId, p_request_id: requestId },
+    (row) => {
+      requireText(row, 'reservation_id');
+      if (row.status !== 'reserved') {
+        throw new Error('The SmartTrack service returned invalid reservation state.');
+      }
+    },
+  );
+}
+
+export function cancelReservation(reservationId: string, requestId: string) {
+  return callMutation(
+    'cancel_reservation',
+    { p_reservation_id: reservationId, p_request_id: requestId },
+    (row) => {
+      if (row.status !== 'cancelled') {
+        throw new Error('The SmartTrack service returned invalid cancellation state.');
+      }
+    },
+  );
+}
+
+export function startSimulationTrip(reservationId: string, requestId: string) {
+  return callMutation(
+    'start_trip',
+    {
+      p_reservation_id: reservationId,
+      p_mode: 'simulation',
+      p_request_id: requestId,
+    },
+    (row) => {
+      requireText(row, 'trip_id');
+      if (row.status !== 'active' || row.mode !== 'simulation') {
+        throw new Error('The SmartTrack service returned invalid trip state.');
+      }
+    },
+  );
+}
+
+export function endTrip(tripId: string, requestId: string) {
+  return callMutation(
+    'end_trip',
+    { p_trip_id: tripId, p_idempotency_key: requestId },
+    (row) => {
+      if (row.status !== 'completed' || row.reservation_released !== true) {
+        throw new Error('Trip completion has not been acknowledged by the server.');
+      }
+    },
+  );
+}
+
+export function uploadSimulationLocation(
+  tripId: string,
+  coordinate: Coordinate,
+  updateId: string,
+) {
+  return callMutation(
+    'upload_trip_location',
+    {
+      p_trip_id: tripId,
+      p_latitude: coordinate.latitude,
+      p_longitude: coordinate.longitude,
+      p_captured_at: new Date().toISOString(),
+      p_accuracy_meters: null,
+      p_speed_kmh: null,
+      p_mode: 'simulation',
+      p_client_update_id: updateId,
+    },
+    (row) => {
+      if (row.accepted !== true) {
+        throw new Error('The server did not acknowledge the demo position.');
+      }
+    },
+  );
+}

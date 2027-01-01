@@ -1,0 +1,421 @@
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Text } from 'react-native';
+import * as Crypto from 'expo-crypto';
+
+import { InfoCard } from '../components/InfoCard';
+import { PrimaryButton } from '../components/PrimaryButton';
+import type { Route } from '../models/smartTrack';
+
+import {
+  listPermittedBuses,
+  getRouteDetails,
+  reconcileDriverState,
+  reserveBus,
+  cancelReservation,
+  startSimulationTrip,
+  uploadSimulationLocation,
+  endTrip,
+  userSafeTransportError,
+  type PermittedBus,
+  type DriverTripState,
+} from '../services/transport';
+
+export function DriverTripOperations() {
+  const [buses, setBuses] = useState<PermittedBus[]>([]);
+  const [selectedBus, setSelectedBus] =
+    useState<PermittedBus | null>(null);
+
+  const [route, setRoute] = useState<Route | null>(null);
+  const [tripState, setTripState] =
+    useState<DriverTripState | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [pointIndex, setPointIndex] = useState(0);
+
+  const operationLock = useRef(false);
+
+  const synchronize = useCallback(async () => {
+    setReady(false);
+
+    const current = await reconcileDriverState();
+    setTripState(current);
+
+    const availableBuses = await listPermittedBuses();
+    setBuses(availableBuses);
+
+    if (current) {
+      setSelectedBus(null);
+      setRoute(await getRouteDetails(current.routeId));
+    } else {
+      setSelectedBus(null);
+      setRoute(null);
+      setPointIndex(0);
+    }
+
+    setReady(true);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (operationLock.current) return;
+
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+
+    try {
+      await synchronize();
+    } catch (err) {
+      setError(userSafeTransportError(err));
+    } finally {
+      operationLock.current = false;
+      setBusy(false);
+    }
+  }, [synchronize]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function selectBus(bus: PermittedBus) {
+    if (operationLock.current || !ready || tripState) return;
+
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setSelectedBus(null);
+    setRoute(null);
+
+    try {
+      const details = await getRouteDetails(bus.routeId);
+      setSelectedBus(bus);
+      setRoute(details);
+    } catch (err) {
+      setError(userSafeTransportError(err));
+    } finally {
+      operationLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function performOperation(
+    operation: () => Promise<void>,
+    successMessage: string,
+  ) {
+    if (operationLock.current || !ready) return;
+
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    setReady(false);
+
+    try {
+      await operation();
+      await synchronize();
+      setMessage(successMessage);
+    } catch (err) {
+      setError(userSafeTransportError(err));
+
+      try {
+        await synchronize();
+      } catch {
+        setReady(false);
+      }
+    } finally {
+      operationLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function reserveSelectedBus() {
+    if (!selectedBus || tripState) return;
+
+    const busId = selectedBus.busId;
+
+    void performOperation(
+      () => reserveBus(busId, Crypto.randomUUID()),
+      'Bus reservation confirmed.',
+    );
+  }
+
+  function cancelCurrentReservation() {
+    if (!tripState || tripState.reservationStatus !== 'reserved') {
+      return;
+    }
+
+    const reservationId = tripState.reservationId;
+
+    Alert.alert(
+      'Cancel reservation?',
+      'The bus will become available to other drivers.',
+      [
+        { text: 'Keep reservation', style: 'cancel' },
+        {
+          text: 'Cancel reservation',
+          style: 'destructive',
+          onPress: () => {
+            void performOperation(
+              () => cancelReservation(
+                reservationId,
+                Crypto.randomUUID(),
+              ),
+              'Reservation cancelled.',
+            );
+          },
+        },
+      ],
+    );
+  }
+
+  function startTrip() {
+    if (!tripState || tripState.reservationStatus !== 'reserved') {
+      return;
+    }
+
+    const reservationId = tripState.reservationId;
+
+    setPointIndex(0);
+
+    void performOperation(
+      () => startSimulationTrip(
+        reservationId,
+        Crypto.randomUUID(),
+      ),
+      'Simulation trip started.',
+    );
+  }
+
+  async function sendNextPosition() {
+    if (
+      operationLock.current ||
+      !ready ||
+      !tripState?.tripId ||
+      tripState.mode !== 'simulation' ||
+      !route ||
+      pointIndex >= route.geometry.length
+    ) {
+      return;
+    }
+
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+
+    try {
+      await uploadSimulationLocation(
+        tripState.tripId,
+        route.geometry[pointIndex],
+        Crypto.randomUUID(),
+      );
+
+      setPointIndex((previous) => previous + 1);
+      setMessage(
+        `Simulated position ${pointIndex + 1} uploaded successfully.`,
+      );
+    } catch (err) {
+      setError(userSafeTransportError(err));
+
+      try {
+        await synchronize();
+      } catch {
+        setReady(false);
+      }
+    } finally {
+      operationLock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function completeTrip() {
+    if (!tripState?.tripId) return;
+
+    const tripId = tripState.tripId;
+
+    Alert.alert(
+      'End trip?',
+      'The trip will be completed and the bus released.',
+      [
+        { text: 'Continue trip', style: 'cancel' },
+        {
+          text: 'End trip',
+          style: 'destructive',
+          onPress: () => {
+            void performOperation(
+              () => endTrip(tripId, Crypto.randomUUID()),
+              'Trip completed. Bus released.',
+            );
+          },
+        },
+      ],
+    );
+  }
+
+  return (
+    <>
+      <InfoCard
+        title="Driver trip operations"
+        subtitle="Development simulation"
+      >
+        <Text>
+          Locations are simulated using stored route coordinates.
+          Actual GPS tracking is not enabled.
+        </Text>
+
+        <PrimaryButton
+          label="Refresh server state"
+          disabled={busy}
+          onPress={() => void refresh()}
+        />
+
+        {busy ? <ActivityIndicator /> : null}
+      </InfoCard>
+
+      {error ? (
+        <InfoCard title="Operation error">
+          <Text>{error}</Text>
+        </InfoCard>
+      ) : null}
+
+      {message ? (
+        <InfoCard title="Server confirmation">
+          <Text>{message}</Text>
+        </InfoCard>
+      ) : null}
+
+      {!ready && !busy ? (
+        <InfoCard title="Server state unavailable">
+          <Text>
+            Refresh server state before performing another operation.
+          </Text>
+        </InfoCard>
+      ) : null}
+
+      {ready && !tripState ? (
+        <>
+          {buses.length === 0 ? (
+            <InfoCard title="No buses configured" />
+          ) : null}
+
+          {buses.map((bus) => (
+            <InfoCard
+              key={bus.busId}
+              title={bus.busNumber}
+              subtitle={bus.routeName}
+            >
+              <Text>
+                {bus.origin} - {bus.destination}
+              </Text>
+
+              <Text>
+                {bus.available ? 'Available' : 'Unavailable'}
+              </Text>
+
+              <PrimaryButton
+                label={
+                  selectedBus?.busId === bus.busId
+                    ? 'Selected'
+                    : 'Select bus'
+                }
+                disabled={busy || !bus.available}
+                onPress={() => void selectBus(bus)}
+              />
+            </InfoCard>
+          ))}
+        </>
+      ) : null}
+
+      {route ? (
+        <InfoCard
+          title={route.name}
+          subtitle="Assigned route and stops"
+        >
+          <Text>
+            {route.origin} - {route.destination}
+          </Text>
+
+          <Text>Direction: {route.direction}</Text>
+
+          {route.stops.map((stop) => (
+            <Text key={stop.id}>
+              {stop.order}. {stop.name}
+            </Text>
+          ))}
+
+          {ready && selectedBus && !tripState ? (
+            <PrimaryButton
+              label={`Reserve ${selectedBus.busNumber}`}
+              disabled={busy}
+              onPress={reserveSelectedBus}
+            />
+          ) : null}
+        </InfoCard>
+      ) : null}
+
+      {ready && tripState ? (
+        <InfoCard title={`Assigned bus: ${tripState.busNumber}`}>
+          <Text>
+            Reservation: {tripState.reservationStatus}
+          </Text>
+
+          {tripState.reservationStatus === 'reserved' ? (
+            <>
+              <PrimaryButton
+                label="Start simulation trip"
+                disabled={busy}
+                onPress={startTrip}
+              />
+
+              <PrimaryButton
+                label="Cancel reservation"
+                disabled={busy}
+                onPress={cancelCurrentReservation}
+              />
+            </>
+          ) : null}
+
+          {tripState.tripStatus === 'active' ? (
+            <>
+              <Text>Trip status: Active</Text>
+              <Text>Mode: {tripState.mode}</Text>
+
+              {tripState.mode === 'simulation' && route ? (
+                <>
+                  <Text>
+                    Positions uploaded this session: {pointIndex}
+                    {' / '}
+                    {route.geometry.length}
+                  </Text>
+
+                  <PrimaryButton
+                    label={
+                      pointIndex >= route.geometry.length
+                        ? 'All route positions uploaded'
+                        : 'Upload next simulated position'
+                    }
+                    disabled={
+                      busy ||
+                      pointIndex >= route.geometry.length
+                    }
+                    onPress={() => void sendNextPosition()}
+                  />
+                </>
+              ) : null}
+
+              <PrimaryButton
+                label="End trip"
+                disabled={busy}
+                onPress={completeTrip}
+              />
+            </>
+          ) : null}
+        </InfoCard>
+      ) : null}
+    </>
+  );
+}

@@ -1,16 +1,125 @@
 # SmartTrack Database and Security Test Plan
 
-Status: planning only. Test framework, device matrix and coverage thresholds remain TBD.
+Status: The seven reviewed migrations are applied only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported Dashboard results: foundation 82/82 passed and transportation 41/41 passed; fixture cleanup was confirmed. Post-deployment schema lint remains unverified because CLI database authentication failed with SQLSTATE `28P01`. No migrations from the current integration batch have been applied.
 
 ## Test environments
 
 Separate:
 
 1. Local SQL tests.
-2. Isolated demo Supabase project.
+2. Isolated hosted development project mapped to the `demo` environment.
 3. Production Supabase project.
 
 No demo credentials or seeded GPS positions may be copied into production.
+
+## Current hosted validation evidence
+
+- Supabase CLI v3.8.0 is installed locally. The linked reference and CLI target both identify project `SmartTrack` / `bdinqnoxrguzkkqrdesp`. The CLI labels its target `production`; the project owner has designated it development-only and mapped to `demo`. Do not infer the environment from the CLI label.
+- Remote migration history contains seven deployed migrations: three foundation, two transportation, and two forward-only RPC corrections.
+- Before transport deployment, read-only counts found zero Auth users/identities and Storage objects/buckets, and no transportation tables. After deployment, read-only checks confirmed zero Auth users, one `demo` runtime-settings row, RLS enabled on all 12 transport/settings tables, 26 postgres-owned SECURITY DEFINER functions with empty search paths, scoped geometry policies, private settings-table ACLs, and an authenticated-only tracking-policy RPC.
+- The already-recorded `supabase backups list` result was empty, with PITR disabled. The project owner explicitly accepts this limited risk for the empty development-only foundation deployment; do not repeat the backup check. Production backup requirements are unchanged.
+- The CLI can produce a logical schema dump, but Supabase documents that these dumps omit Auth/Storage schema changes and migration history. No dump was created; this was not treated as an adequate substitute for a verified project restore point ([Supabase backup documentation](https://supabase.com/docs/guides/platform/backups)).
+- Hosted pgTAP is installed in schema `extensions`, version `1.3.3`.
+- The fresh explicit-ref `db push --dry-run --skip-vault` listed exactly the two approved transportation migrations; `db push --yes --skip-vault` applied both successfully.
+- After the transportation test failure, a fresh CLI v3.8.0 dry run against the explicit development reference listed only `20270101110000_fix_transport_rpc_output_column_ambiguity.sql`. It remains unapplied. Read-only counts after the failed test confirmed zero Auth users, identities, profiles, college domains, buses, routes, assignments, route points, stops, reservations, trips, latest locations, location receipts, tracking rows, and completion requests.
+- Foundation remote lint previously reported `No schema errors found`. A post-transport lint attempt did not reach linting: CLI database authentication failed for `cli_login_postgres` (SQLSTATE `28P01`). This is an unresolved validation/tool credential issue, not a reported SQL lint error.
+- `supabase test db --yes --remote=bdinqnoxrguzkkqrdesp ...` stopped with `DockerRunError: docker: command not found (podman also not found)`. The pgTAP runner did not start and no assertions ran. This CLI invocation needs a local Docker/Podman runtime for `pg_prove`, even with a remote database target.
+- The test file remains one SQL file with `BEGIN` and a final `ROLLBACK`. Supabase's pgTAP guide documents that transaction pattern. Since `pg_prove` did not launch, runtime transaction behavior and assertion results are unverified. No fixture changes remain, confirmed by post-attempt counts.
+- The 41-assertion transport suite covers schema/ACL/RLS, approved tracking settings, route-geometry environment isolation, stale-location rejection and core lifecycle behavior. The user reports that the Dashboard runner `002_transport_and_trip_operations_dashboard.sql` passed 41/41 after the deployed forward corrections; fixture cleanup was confirmed. The separate CLI pgTAP path still requires Docker/Podman, which is unavailable.
+
+### Development-only no-backup exception
+
+The three initial foundation migrations may be applied to SmartTrack development project `bdinqnoxrguzkkqrdesp` without a restorable backup only while every condition below is verified immediately before application:
+
+- No application relations or real user data exist.
+- Auth users and identities and Storage objects and buckets are absent.
+- Remote migration history is empty.
+- All three migration files are preserved locally and unchanged from the reviewed set.
+- The explicit-project CLI dry run succeeds and lists exactly those three migrations.
+- The user has explicitly accepted the limited recovery risk (approved for this deployment).
+
+If any condition fails, stop. This exception does not authorize applying migrations without adequate recovery to production or any other project. For a failure, stop immediately, inspect migration history and actual schema state read-only, then propose a reviewed forward correction. No destructive recovery, reset, or migration-history repair is authorized.
+
+## Hosted development validation
+
+Supabase CLI v3.8.0 exposes `--remote` for both `test db` and `db lint`. Remote lint does not need Docker, but the remote `test db` command still needs Docker/Podman locally to run `pg_prove`; this environment has neither, and Docker installation is prohibited.
+
+All commands below except `test db` were run successfully against the explicit development reference. The pgTAP command was attempted but could not start because its local `pg_prove` container runtime is missing:
+
+```powershell
+.\node_modules\.bin\supabase.cmd migration list --remote=bdinqnoxrguzkkqrdesp
+.\node_modules\.bin\supabase.cmd db push --dry-run --skip-vault --remote=bdinqnoxrguzkkqrdesp
+.\node_modules\.bin\supabase.cmd db push --yes --skip-vault --remote=bdinqnoxrguzkkqrdesp
+.\node_modules\.bin\supabase.cmd migration list --remote=bdinqnoxrguzkkqrdesp
+.\node_modules\.bin\supabase.cmd db query --yes --remote=bdinqnoxrguzkkqrdesp "CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;"
+.\node_modules\.bin\supabase.cmd db lint --remote=bdinqnoxrguzkkqrdesp --schema public --fail-on warning
+.\node_modules\.bin\supabase.cmd test db --yes --remote=bdinqnoxrguzkkqrdesp supabase/tests/database/001_account_foundation.test.sql
+```
+
+The migration command was executed with the CLI-required `--yes` confirmation and `--skip-vault`; all three migrations succeeded. pgTAP was enabled using the documented `CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;` SQL procedure. The test command above was attempted but could not start without Docker/Podman. Do not rerun it in this environment unless the runner prerequisite is otherwise met.
+
+### Fixture and rollback safety
+
+The pgTAP file uses a top-level `BEGIN` and a final `ROLLBACK`. Its Auth fixtures are direct, synthetic rows using `.example.invalid` addresses; it does not call Auth signup, configure email, or create persistent development accounts. Domain, Auth-user, profile, DDL, role, and RLS probes are intended to exist only within the test transaction.
+
+The test file has one top-level `BEGIN` and final `ROLLBACK`. Its Auth fixtures are direct `.example.invalid` rows; it does not call Auth signup. The CLI `pg_prove` runner could not start without Docker/Podman. The owner later executed the Dashboard runner and confirmed transaction rollback and zero leftover Auth users, profiles, domains, probe table, and probe sequence. Rollback does not undo external effects from non-transactional extensions, external calls, or out-of-transaction triggers; this suite must not invoke those.
+
+### Alternate runner while local CLI runner is unavailable
+
+pgTAP is already enabled, but the CLI `test db` runner needs local Docker/Podman. The Dashboard-compatible copy is [`001_account_foundation_dashboard.sql`](../supabase/sql-editor/001_account_foundation_dashboard.sql). It preserves the original 82 assertion calls and fixture setup, captures the pgTAP plan/assertion/finish output in a temporary table, and emits all captured rows plus planned/passed/failed totals in one `SELECT` before `ROLLBACK`. The authoritative source file [`001_account_foundation.test.sql`](../supabase/tests/database/001_account_foundation.test.sql) is unchanged. The owner confirmed the runner's consolidated results and rollback; aggregate assertion acceptance is pending inspection of the summary row.
+
+#### Owner-operated SQL Editor run
+
+The project owner ran the complete Dashboard file as one submission in the SQL Editor for project `bdinqnoxrguzkkqrdesp`. The owner reported 84 result rows and confirmed cleanup; record acceptance only after inspecting the summary values listed below.
+
+1. Confirm the Dashboard project reference is `bdinqnoxrguzkkqrdesp` before opening SQL Editor.
+2. In the existing result grid, inspect the final row with `result_type = SUMMARY`. Verify `planned_assertions = 82`, `reported_assertions = 82`, `passed = 82`, and `failed = 0`; `detail` repeats the counts. Also verify the plan and all assertion rows show `ok`, with no SQL errors or failure diagnostics.
+3. If the original result grid remains open but the summary is below the visible area, scroll to the bottom or export/copy the existing 84 rows and inspect the row where `result_type` is `SUMMARY`. Do not rerun merely because the summary is off-screen.
+4. If the grid/result data is no longer available, the temporary capture table was removed by `ROLLBACK`; the summary cannot be queried afterward. Only then rerun the same complete Dashboard file once to recreate the output. The script's synthetic fixtures remain transaction-scoped and the previously confirmed cleanup makes that rerun safe under the same project and unchanged file.
+5. After inspecting the output, run the read-only fixture checks below:
+```sql
+SELECT count(*) AS leftover_auth_users
+FROM auth.users
+WHERE id IN (
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333',
+  '44444444-4444-4444-8444-444444444444',
+  '55555555-5555-4555-8555-555555555555',
+  '66666666-6666-4666-8666-666666666666',
+  '77777777-7777-4777-8777-777777777777',
+  '88888888-8888-4888-8888-888888888888',
+  '99999999-9999-4999-8999-999999999999'
+);
+
+SELECT
+  to_regclass('public.smarttrack_default_privilege_probe') AS leftover_probe_table,
+  to_regclass('public.smarttrack_default_privilege_probe_seq') AS leftover_probe_sequence;
+
+SELECT count(*) AS leftover_test_domain
+FROM public.college_domains
+WHERE domain = 'foundation.example.invalid'
+  AND environment = 'demo';
+```
+
+All counts must be zero and both `to_regclass` values must be `NULL`. If any fixture remains or the runner's output is unclear, stop and report the actual result; do not claim a pass or rerun blindly.
+
+The 84-row output, recorded aggregate, and confirmed cleanup show the consolidated runner and rollback path operated as intended. Foundation validation is accepted. Do not use `supabase db query --file` unless its remote multi-statement transaction semantics are independently confirmed. Do not install Docker/Podman or another laptop database tool.
+
+### Transportation suite (retest pending)
+
+The transport suite and its Dashboard wrapper are [`002_transport_and_trip_operations.test.sql`](../supabase/tests/database/002_transport_and_trip_operations.test.sql) and [`002_transport_and_trip_operations_dashboard.sql`](../supabase/sql-editor/002_transport_and_trip_operations_dashboard.sql). The plan is 41 assertions, including approved tracking policy values, stale-location rejection, demo-route geometry isolation, and caller authorization. The first owner-operated run failed before acceptance at the ambiguous `status` reference in `reserve_bus`; rollback and zero-fixture cleanup were verified. After approval and application of the corrective migration, rerun the unchanged Dashboard file, inspect the `SUMMARY` row for `planned_assertions = 41`, `reported_assertions = 41`, `passed = 41`, `failed = 0`, and confirm fixture cleanup.
+
+## Migration failure recovery
+
+- Save the dry-run output and verify the remote migration history immediately before application.
+- For production, require a confirmed adequate recovery mechanism before migration. For this specific empty development project, apply the accepted no-backup exception only when all preconditions are freshly verified.
+- Apply only the reviewed foundation migrations to the development project. Each migration is transaction-wrapped; a failure inside a migration should roll back that migration, but earlier successfully committed migrations can remain applied.
+- On any error, stop. Do not run `db reset`, `migration repair`, or a destructive cleanup. Read the remote migration list and inspect the failing SQLSTATE/catalog state using read-only queries.
+- If an earlier migration committed, inspect the actual state and propose a reviewed forward corrective migration. No destructive recovery or rollback is authorized; never edit remote migration history to conceal a partial application.
+- For production changes, take or confirm an approved recoverable database backup/snapshot before changing the hosted database. Do not assume point-in-time restore or plan-level backup availability.
+- A CLI logical schema dump is not assumed to be a complete project restore because it omits Auth/Storage schema changes and migration history. Confirm the project's actual restorable backup/PITR point or a separately approved and tested recovery plan.
+- Re-run dry-run and the relevant validation after a reviewed correction; do not retry an uncertain operation until remote history and schema state are known.
 
 ## Migration tests
 

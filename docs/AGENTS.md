@@ -4,28 +4,36 @@ These rules are mandatory for every AI coding agent and automated contributor wo
 
 ## 1. Read before coding
 
-Before planning, editing, generating code or installing dependencies, read **all Markdown documents** in the project root, including:
+Before planning, editing, generating code or installing dependencies, read **all Markdown documents** in the project root and the product/backend documents under `docs/`, including:
 
-- `PRD.md`
+- `docs/prd.md`
 - `README.md`
-- `DESIGN_SYSTEM.md`
-- `TECH_STACK.md`
-- `ARCHITECTURE.md`
-- `AGENTS.md`
-- `TASKS.md`
-- `TESTING.md`
-- `DEPLOYMENT.md`
+- `docs/DESIGN_SYSTEM.md`
+- `docs/TECH_STACK.md`
+- `docs/ARCHITECTURE.md`
+- `docs/AGENTS.md`
+- `docs/TASKS.md`
+- `docs/TESTING.md`
+- `docs/DEPLOYMENT.md`
+- `docs/SUPABASE_SCHEMA.md`
+- `docs/AUTH_AND_SECURITY.md`
+- `docs/API_CONTRACTS.md`
+- `docs/DATABASE_TEST_PLAN.md`
+- `docs/BACKEND_IMPLEMENTATION_PLAN.md`
+- `docs/BACKEND_ARCHITECTURE_AUDIT.md`
+- `docs/BACKEND_AUDIT_CLOSURE.md`
 
-If any document is missing or contradictory, stop and report it. `PRD.md` is the source of truth for product behavior, scope, security and acceptance. Stitch is the visual source of truth. Do not modify `PRD.md`.
+If any document is missing or contradictory, stop and report it. `docs/prd.md` is the source of truth for product behavior, scope, security and acceptance. Stitch is the visual source of truth. Amend the PRD only when the owner explicitly approves a scope change; preserve all unrelated approved requirements.
 
 ## 2. Scope and change control
 
 - Build only the approved single Android SmartTrack application.
 - Preserve the two authorized experiences: Student and Driver.
-- Do not add a website, iOS app, separate admin dashboard, public driver registration, student GPS, AI ETA, traffic/routing APIs, analytics, route replay or unrelated features.
+- Do not add a website, iOS app, separate admin dashboard, public driver registration, student GPS, AI ETA, traffic/routing APIs, analytics suite or unrelated features.
+- Owner-approved scope includes trusted administrative backend operations, complete college transportation data, validated CSV onboarding, extensive GPS history, authorized trip replay and historical-data ETA refinement. Do not create administrator web or Android screens.
 - Do not introduce a technology, package, service, API or paid integration without explicit approval.
 - Mark unknowns as TBD and raise blockers. Never convert a TBD into an invented implementation decision.
-- Do not silently resolve conflicting requirements. Record the conflict and request a decision.
+- Do not silently resolve conflicting requirements. Record the conflict and request a decision. The owner may explicitly approve a PRD scope amendment; preserve unrelated requirements and record unresolved retention, replay, schedule and ETA policies as TBD.
 - Keep changes small, reviewable and aligned with the task acceptance criteria.
 
 ## 3. Design-system compliance

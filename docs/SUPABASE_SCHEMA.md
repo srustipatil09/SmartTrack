@@ -1,6 +1,6 @@
 # SmartTrack Supabase PostgreSQL Schema Plan
 
-Status: planning only. No migration or database changes have been made.
+Status: seven migrations, including transportation migrations and two forward-only ambiguity corrections, are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported pgTAP results are foundation 82/82 and transportation 41/41 passed with cleanup confirmed. The approved demo tracking policy (5-second interval, 30-second stale boundary, 60-second unavailable state), stale-write rejection, and eligible/assigned demo-route RLS were read back from the deployed database. Post-deployment schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`). No college domain, Auth users or demo accounts were added. The deployed schema persists the latest accepted location and temporary idempotency receipts only; the owner has approved history/replay, schedule management and CSV onboarding, but those objects/operations are not yet implemented. Retention and access rules remain TBD.
 
 ## Design principles
 
@@ -10,8 +10,8 @@ Status: planning only. No migration or database changes have been made.
 - Reservation and trip states are enforced by constraints and `FOR UPDATE` transactional RPC functions.
 - `trips` and `reservations` contain private operational data.
 - Student tracking is exposed through `student_bus_tracking`, a separate projection with no driver identity or private trip metadata.
-- The MVP stores the latest valid location for each trip, not a GPS history.
-- Full route GPS replay, analytics, seat/passenger reservations and student location collection are out of scope.
+- The currently deployed schema stores the latest valid location for each trip, not GPS history. Approved history and authorized replay require a forward migration only after retention, replay authorization/window and audit rules are specified and tested.
+- Analytics, seat/passenger reservations and student location collection remain out of scope.
 
 ## Custom enum types
 
@@ -23,6 +23,16 @@ create type public.trip_mode as enum ('real', 'simulation');
 create type public.completion_request_status as enum ('pending', 'acknowledged', 'failed');
 create type public.smarttrack_environment as enum ('demo', 'production');
 ```
+
+## `smarttrack_runtime_settings`
+
+Server-owned runtime policy. Clients cannot read or modify the table directly; eligible callers receive values through `get_tracking_policy()`.
+
+| Environment | Collection interval | Stale boundary | Tracking unavailable |
+|---|---:|---:|---:|
+| `demo` | 5 seconds | 30 seconds | 60 seconds |
+
+`upload_trip_location()` rejects new captures at or older than the 30-second boundary. A repeated idempotency key returns its prior receipt before freshness checks.
 
 ## `account_profiles`
 
@@ -286,7 +296,7 @@ Indexes:
 
 - PK `trip_id`.
 
-Full location history is excluded; retention cleanup is TBD.
+Persistent location history and authorized replay are now approved product scope, but no history table or replay RPC is deployed. Retention and replay authorization/window remain TBD and gate the forward migration.
 
 Location receipt rules:
 

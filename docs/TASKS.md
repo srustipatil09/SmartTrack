@@ -39,12 +39,27 @@ All owners below are role placeholders because the actual team structure and nam
 - [x] Build Student and Driver tab shells with explicitly mock-only role entry; this is not authentication or authorization.
 
 **Track B — Backend/DB/AI**
-- [ ] Define and review exact SQL schema/migrations from the PRD logical entities; fields/types/indexes/constraints must be explicitly reviewed.
-- [ ] Implement trusted account authorization and configurable college-domain allowlist; production remains closed until domains supplied.
-- [ ] Configure Supabase Auth flows and driver provisioning process.
-- [ ] Implement RLS and privacy-separated student tracking projection.
-- [ ] Define operation/API contracts and Realtime payload/channel contract; do not invent undocumented endpoint names.
+- [x] Define local SQL schema/migrations for transport and core trip operations against the approved PRD contract. They remain untested and undeployed; field-level blockers are listed below.
+- [x] Inspect the linked development project reference, remote schemas/tables, and migration history using read-only CLI operations; no application tables or migrations existed remotely.
+- [x] Prepare and apply the three reviewed database foundation migrations for enums, account profiles, authorization helpers, and the private college-domain allowlist to the approved development project only.
+- [x] Correct the Phase 1 security review findings: confirmed-email checks, migration executor/ownership guards, service-role denials, explicit helper ownership/configuration assertions, enum coverage and Auth-user cascade coverage.
+- [x] Add and execute database foundation tests for grants, RLS, domain constraints, default table/sequence privileges, and caller-scoped authorization helpers; 82 planned, 82 passed, 0 failed.
+- [x] Verify the hosted development reference, empty remote migration history, zero Auth/Storage fixture counts, no custom application relations, and the non-applying remote migration dry run.
+- [x] Record the owner's explicit acceptance of the bounded no-backup risk for initial foundation migrations to the empty development-only project; production backup requirements remain unchanged.
+- [x] Re-verify the no-backup exception preconditions, repeat the dry run, and apply the three reviewed foundation migrations to the specified development project only.
+- [x] Enable hosted pgTAP 1.3.3 in the `extensions` schema using the documented SQL procedure.
+- [x] Run remote public-schema lint; it reported no schema errors.
+- [x] Run and accept the 82-assertion foundation suite in Dashboard SQL Editor: 82 planned, 82 reported, 82 passed, 0 failed; fixture cleanup verified.
+- [ ] Implement student Auth profile/signup trigger only after the exact college email domain and per-project environment configuration are approved; do not enable hosted signup.
+- [x] Implement the database-side trusted driver-profile provisioning function locally for an existing Auth identity. Auth-user creation and initial maintainer bootstrap remain TBD; no account was created.
+- [ ] Configure Supabase Auth flows and secure maintainer bootstrap/provisioning process.
+- [x] Implement local RLS and privacy-separated student tracking projection; tests and remote validation remain pending.
+- [x] Implement local core database operations and Realtime publication for the documented contract. Client integration remains pending.
 - [ ] Seed isolated demo buses/routes/stops without production crossover.
+
+**Phase 1 security correction status:** The three reviewed migrations are applied only to the approved development project; pgTAP 1.3.3 is installed and remote public-schema lint passed. The owner executed the consolidated SQL Editor runner: 82 planned, 82 reported, 82 passed, 0 failed. Transaction rollback, role switching, result visibility, and fixture cleanup were confirmed. The bounded no-backup exception applies only to initial development foundation deployment; production backup requirements remain unchanged. Read-only post-run counts showed zero synthetic Auth users, profiles, and domains; probe table and sequence were absent. `service_role` has no direct foundation-table or authorization-helper access. PostgreSQL default privilege changes apply only to future objects created by `postgres` in `public`; they do not alter `supabase_admin`, other owners, other schemas, existing objects, or global defaults.
+
+**Backend/frontend status (owner-reported):** Seven migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`; the 82-assertion foundation suite and 41-assertion transportation suite passed (82/82 and 41/41), and fixture cleanup was confirmed. The deployed tracking policy is 5-second updates, 30-second stale, and 60-second unavailable. Post-deployment schema lint remains unverified because CLI PostgreSQL authentication failed (SQLSTATE `28P01`). Locally, the Android app now has SecureStore-backed Supabase sessions, password sign-in, trusted authorization gating, permitted bus/route reads, reservation/cancel/start/end RPC integration and a student tracking projection subscription. Development simulation uses normal server authorization and is persistently labeled; real GPS is not collected. Application integration has not been validated with a provisioned account or device. Student signup remains closed pending an approved domain. Auth-user creation and initial maintainer bootstrap remain unexecuted. GPS history/replay, schedule tables, remotely duplicate-aware CSV import and history-informed ETA are approved scope but not yet implemented; privacy, schedule and import transaction contracts remain TBD. A local CSV preflight validator and review-only first-maintainer procedure are prepared.
 
 **Checkpoint 1 (Hour 5):** Review schema, role model, RLS and frontend navigation together. No client integration until contracts and authorization tests are reviewed.
 
@@ -59,12 +74,12 @@ All owners below are role placeholders because the actual team structure and nam
 - [ ] Review mobile layouts against available Stitch evidence.
 
 **Track B — Backend/DB/AI**
-- [ ] Implement atomic exclusive reservation and one-reservation-per-driver/bus invariants.
-- [ ] Implement safe cancel and trip start/end lifecycle operations.
-- [ ] Enforce exact trip/reservation ownership, terminal-write rejection and idempotent retries.
-- [ ] Implement location validation and latest-valid-position projection.
+- [x] Implement local atomic exclusive reservation and one-reservation-per-driver/bus invariants (database tests not executed).
+- [x] Implement local safe cancel and trip start/end lifecycle operations (database tests not executed).
+- [x] Implement local trip/reservation ownership, terminal-write rejection and idempotency checks (database tests not executed).
+- [x] Implement local location validation and latest-position projection; stale-age threshold and receipt retention remain TBD.
 - [x] Implement deterministic route-distance ETA calculation and stale/off-route/missing-speed/stop-state handling in local TypeScript; thresholds and fixtures are mock-only.
-- [ ] Add authorization, concurrency, privacy and ETA tests.
+- [x] Pass authorization, concurrency, privacy and lifecycle database tests; owner-reported transportation Dashboard suite passed 41/41 after forward corrections. Post-deployment lint remains unverified.
 
 **Checkpoint 2 (Hour 10):** Demonstrate competing reservation behavior and prove unauthorized operations are denied before connecting the client to real operations.
 
@@ -154,6 +169,10 @@ All owners below are role placeholders because the actual team structure and nam
 
 ## Recorded progress evidence
 
+- Current approved integration batch: Supabase JS, Expo SecureStore, URL polyfill and Expo Crypto installed at SDK-compatible versions. Public config is environment-only and restricted in the client to the approved development project and a publishable public key. No Auth user or credential was added to the repository.
+- Current approved integration batch: Auth session restore, trusted `get_my_authorization()` gating, bus/route reads, driver reservation/cancel/simulation start/end RPCs, and student projection/Realtime subscription are implemented locally. A local-only CSV preflight validator and review-only maintainer bootstrap procedure are prepared. Real GPS, maps, calibrated ETA, account provisioning, schedules, history/replay, and remote CSV import remain pending.
+- Current automated checks: application tests and strict TypeScript typecheck have passed after the initial integration changes; Android export and final diff checks remain to be run.
+
 - 2026-12-31: Read all nine root Markdown documents. Repository audit found documentation only; no existing application manifest or source project.
 - 2026-12-31: Created `SmartTrackApp/` as a separate Expo TypeScript app.
 - 2026-12-31: Verified Node.js 26.15.1, npm 11.21.3 and Git 2.56.1.
@@ -179,3 +198,12 @@ All owners below are role placeholders because the actual team structure and nam
 - 2026-12-31: Design readiness verdict is CONDITIONAL PASS: the remaining environment-architecture approval is required, while exact college domain, real routes, production thresholds, GPS parameters and production credentials remain deferred until their dependent stages.
 - 2026-12-31: Application source and PRD remain unchanged. No migration, package install, Supabase connection or backend implementation was performed.
 - Outstanding: Stitch export/tokens, Expo Router approval/configuration, Supabase demo project and credentials, college domain, route data, Maps key, Android application ID/signing, physical devices and EAS access.
+- 2026-12-31: Phase 1 backend foundation prepared locally. Supabase CLI 3.8.0 is available through the project-local executable; the linked reference matched the supplied development reference. CLI metadata labels its target `production`, while the owner-designated environment is development; no writes were performed.
+- 2026-12-31: Read-only remote inspection listed only Supabase-managed relations in `auth`, `extensions`, `realtime`, `storage`, and `vault`; `public` exists but has no relations. Remote migration history and local migration files were empty before this task.
+- 2026-12-31: Added three ordered foundation migrations and a pgTAP database test file. No Auth users, domain allowlist entries, or role records were created. Signup/profile provisioning remains deferred pending explicit project-environment/domain configuration.
+- 2026-12-31: `npm audit --json` reports 3 moderate findings in the existing Expo/fingerprint/minimatch dependency chain; no automatic upgrade was performed. Local database lint/tests were not run because Docker-based Supabase is unavailable.
+- 2026-12-31: Hosted read-only validation confirmed project `SmartTrack` / `bdinqnoxrguzkkqrdesp`, empty remote migration history, zero Auth users/identities and Storage objects/buckets, and no custom application relations. CLI v3.8.0 dry-run listed the three foundation migrations and did not apply them.
+- 2026-12-31: Hosted pgTAP availability check found version 1.3.3 available but not installed. No extension was enabled and no database tests were run. Remote test syntax and transaction/rollback guidance are documented; remote testing remains gated on migration and extension approval.
+- 2027-01-01: Owner approved a narrow no-backup exception for initial foundation migrations to empty development project `bdinqnoxrguzkkqrdesp`; all required emptiness/history/source checks passed and the repeat dry run listed exactly three migrations. All three migrations applied successfully and were recorded remotely.
+- 2027-01-01: Enabled pgTAP 1.3.3 in `extensions` via documented SQL, verified installation, and ran remote `db lint --schema public --fail-on warning`; no schema errors were found.
+- 2027-01-01: Attempted the remote 82-assertion pgTAP suite. CLI v3.8.0 returned `DockerRunError` because neither Docker nor Podman is installed; runner did not start. No assertions executed. Post-attempt read-only counts confirmed no synthetic users, identities, profiles, domains, or Storage fixtures remain. No Docker/Podman was installed.

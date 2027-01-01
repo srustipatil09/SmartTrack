@@ -6,6 +6,7 @@ import type {
   Stop,
   Trip,
 } from '../models/smartTrack';
+import { demoTrackingFreshnessPolicy } from '../logic/trackingFreshness';
 
 const routeStops: Stop[] = [
   {
@@ -112,14 +113,14 @@ export const mockBusRoutes: Record<string, string> = {
 };
 
 export const mockEtaPolicy = {
-  maxPositionAgeMs: 20_000,
+  maxPositionAgeMs: demoTrackingFreshnessPolicy.staleAfterMs,
   routeMatchToleranceMeters: 250,
   stopReachedToleranceMeters: 80,
 };
 
 export const mockFreshnessPolicy = {
-  delayedAfterMs: 20_000,
-  offlineAfterMs: 60_000,
+  delayedAfterMs: demoTrackingFreshnessPolicy.staleAfterMs,
+  offlineAfterMs: demoTrackingFreshnessPolicy.unavailableAfterMs,
 };
 
 export function getRouteById(routeId: string): Route | undefined {

@@ -1,6 +1,6 @@
 # SmartTrack Backend Implementation Plan
 
-Status: planning only. Backend implementation is not authorized by this document.
+Status: Seven migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported pgTAP results are 82/82 foundation and 41/41 transportation assertions passed with fixture cleanup confirmed. The transportation schema includes the approved 5-second collection interval, 30-second stale boundary, 60-second unavailable state, stale-write rejection and scoped route-point/stop RLS. Read-only checks confirmed settings, RLS, function ownership/configuration and ACLs. Post-transport schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`); production recovery requirements are unchanged. Local Android integration now covers SecureStore-backed Supabase sessions, trusted authorization resolution, bus/reservation/trip RPCs and the restricted student tracking projection. It has not yet been validated against a provisioned account or physical device. No new migration has been deployed.
 
 ## Objective
 
@@ -19,7 +19,7 @@ Before SQL work:
 - Decide whether `trip_completion_requests` is required in PostgreSQL or can remain RPC-idempotency-only.
 - Decide environment isolation mechanism.
 
-No implementation starts until required decisions are resolved.
+Implementation may proceed locally for requirements already settled by the PRD. Unresolved college-domain, Auth bootstrap, timestamp/retention, and Android configuration decisions remain hard gates for their dependent behavior and deployment; do not invent values to close them.
 
 ### 2. Supabase environment setup
 
@@ -31,23 +31,17 @@ No implementation starts until required decisions are resolved.
 
 ### 3. Migration sequence
 
-Proposed ordered migrations:
+Ordered migrations:
 
-1. Extensions and enum types.
-2. `account_profiles` and authorization helpers.
-3. `college_domains`.
-4. `buses`, `routes`, `route_points`, `stops`, `bus_route_assignments`.
-5. `reservations`.
-6. `trips`.
-7. `trip_latest_locations`.
-8. `student_bus_tracking`.
-9. `trip_completion_requests`.
-10. RLS policies immediately after protected tables are created.
-11. Revoke RPC execution from `PUBLIC` and `anon` during function creation.
-12. Atomic RPC functions and narrowly scoped authenticated grants.
-13. Realtime publication and physical `student_bus_tracking` projection update mechanism.
-14. Seed scripts for demo only.
-15. Database test suite and rollback/recovery procedure.
+1. `20261231221500`–`20261231221502`: enums/default ACLs, account profiles/helpers, and college domains (applied to the approved development project).
+2. `20270101010000`: demo-scoped transportation, reservation/trip, latest-position, receipt, completion-request, runtime-settings and student-projection tables; constraints, RLS, explicit read grants and restricted Realtime publication (applied to the approved development project).
+3. `20270101010001`: own-account authorization and tracking-policy resolution plus caller-checked driver, reservation, trip, location, completion, reconciliation and maintainer functions with explicit ownership/search paths/grants (applied to development; managed operations are restricted to `demo`).
+4. `20270101110000` and `20270101120000`: forward-only corrections for RPC output-column ambiguities and the trip conflict target (applied to development).
+5. Demo-only seed scripts and additional behavioral/security tests (not yet implemented).
+6. Approved next-stage scope: schedule objects, persistent GPS history, restricted replay, history-informed ETA inputs and validated CSV onboarding. No schema for these capabilities is deployed; history retention/replay authorization, schedule semantics and import format remain TBD and gate local migrations.
+7. Local CSV onboarding preflight exists at `scripts/validate-transport-csv.mjs`; it validates four file formats without connecting to the database. A transactional importer and remote duplicate lookup are not implemented.
+
+Protected tables enable RLS when created. The Phase 1 82-assertion security suite passed before dependent migrations were applied. The transportation migrations are deployed only to the explicitly designated development project; they are demo-specific and must not be applied to production as-is.
 
 Each migration must be reviewed before application integration.
 
@@ -60,9 +54,39 @@ Each migration must be reviewed before application integration.
 - Implement student, driver and maintainer helper functions.
 - Test profile isolation and role escalation before reservation work.
 
+#### Foundation privilege boundaries
+
+- The initial migration executor is required to be `postgres`; the migration guard fails for any other current role. Objects created by these migrations are consequently owned by `postgres`.
+- Default privilege changes are scoped to future objects created by `postgres` in the `public` schema. They do not change defaults for `supabase_admin` or another owner, do not revoke privileges on existing objects, and do not control objects in other schemas.
+- Schema-scoped default privilege revocations are not a substitute for explicit ACL review of each created function. In particular, PostgreSQL's global function defaults may not be canceled by a schema-scoped revoke; every callable function must separately revoke `PUBLIC`, `anon`, and `service_role` and grant only the required application role.
+- `service_role` has no direct grants on the foundation tables or account authorization helpers. This deliberately prevents direct bypass operations through the client-facing database API. Future trusted provisioning and administrative workflows require a separately reviewed, controlled owner-side mechanism or narrowly scoped operation; do not restore broad service-role grants.
+- Do not alter `supabase_admin` defaults or Supabase-managed functions as part of application migrations.
+
+#### Hosted development validation gate
+
+- The only current hosted target is project `SmartTrack`, reference `bdinqnoxrguzkkqrdesp`, designated development-only and mapped to `demo`. The CLI prints an environment label of `production`; this is not authoritative for this project's approved use. Never substitute another project reference.
+- CLI v3.8.0 supports remote dry-run, database lint, migration listing, and `supabase test db --remote=<ref>`. Remote lint does not need Docker, but the test command needs a local Docker/Podman runtime for `pg_prove`.
+- Remote history contains seven migrations, including two forward-only transportation RPC corrections. No migration from the current integration batch has been deployed.
+- Foundation remote lint reported no schema errors. The post-transport lint attempt failed before linting because `cli_login_postgres` password authentication returned SQLSTATE `28P01`. CLI `test db` still requires local Docker/Podman, so the 41 transport assertions remain unexecuted.
+- Post-transport read-only checks confirmed zero Auth users, RLS on all 12 settings/transport tables, 26 postgres-owned SECURITY DEFINER functions with empty search paths, scoped route geometry policies, private settings table access, and correct tracking-policy RPC grants/settings.
+- The already-recorded backup listing contained no backup data and PITR was disabled. The user explicitly accepts that limited recovery risk only for the empty development-only project; do not repeat the backup check for this task.
+- Development exception preconditions: verify no application tables/real user data; zero Auth users/identities and Storage objects/buckets; empty remote migration history; all reviewed migration files preserved locally; successful explicit-ref dry run with exactly the three migrations; and explicit user acceptance. If any condition fails, stop.
+- Production backup/recovery requirements remain unchanged. The development exception does not apply to production or any other project.
+- For the initial foundation application, the accepted exception preconditions were verified and the three migrations were applied. The separately approved transport push used a fresh dry run listing exactly its two migrations; no backup-policy changes apply to production.
+- The test file's fixture strategy is transaction-scoped and ends with `ROLLBACK`. Supabase documents this pgTAP transaction pattern. The attempted remote test could not launch `pg_prove`, so runtime transaction behavior and assertions remain unverified. Post-attempt counts confirmed no synthetic fixtures remained. Do not call Auth signup or rely on rollback for external/non-transactional side effects.
+- If a local `pg_prove` runtime cannot be made available without installing prohibited software, use a single-submission hosted SQL editor only after its one-connection transaction/rollback behavior is verified; otherwise obtain approval for an existing hosted pgTAP runner. Do not use the CLI `db query --file` path unless its multi-statement transaction semantics are independently confirmed. Catalog-only checks do not replace behavioral assertions.
+
+#### Hosted migration failure recovery
+
+- For production, confirm an approved backup/snapshot and record migration history before applying. This does not block the specifically approved initial foundation deployment to the empty development project.
+- If an approved development migration fails, stop immediately, inspect migration history and actual schema state using read-only queries, and report the evidence. Propose a reviewed forward correction. Do not retry, reset, repair migration history, or perform destructive recovery without separate approval.
+- A failed transaction-wrapped migration should roll back that migration, but earlier successfully committed migrations may remain. Stop and inspect the error, remote history, and schema state using read-only queries.
+- Do not use `db reset`, `migration repair`, rollback, or destructive cleanup. Preserve migration history; inspect actual state and propose a reviewed forward correction.
+- Do not retry until the remote migration history and resulting schema state are understood.
+
 ### 5. Read contracts
 
-- Implement own authorization resolution.
+- `get_my_authorization()` is deployed on the development project. It returns the caller's trusted profile role, enabled state, email confirmation, student college-verification state, and demo environment; it does not provision an account or trust client-supplied roles. Transport-stage behavioral tests remain pending.
 - Implement permitted bus list.
 - Implement route/detail and stop reads.
 - Implement student tracking projection.
@@ -130,7 +154,7 @@ Auth profile foundation
   -> app integration
 ```
 
-No GPS package or frontend integration should precede the server authorization and trip lifecycle gates.
+No GPS package or runtime UI integration should precede the server authorization and trip lifecycle gates. A typed, dependency-free `get_my_authorization()` RPC adapter and unit tests may be prepared locally; they do not establish a live Supabase connection and do not replace the mock-first app.
 
 ## Stop gates
 

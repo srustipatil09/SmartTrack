@@ -1,6 +1,6 @@
 # SmartTrack API and RPC Contract Plan
 
-Status: planning only. Names below are proposed contract names for review, not implemented API endpoints.
+Status: seven reviewed migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported Dashboard results: foundation 82/82 and transportation 41/41 passed; fixture cleanup was confirmed. Post-deployment schema lint remains unverified because CLI database authentication failed with SQLSTATE `28P01`. The Android app now has local Supabase Auth/session, trusted role resolution, bus/trip RPC, and student projection/Realtime integration; no real account credentials are stored in the repository. Student signup remains closed and all new migrations remain local pending approval.
 
 All RPCs execute with the Supabase authenticated JWT. Supabase Auth signup/login/recovery remain native Auth operations.
 Before migrations are considered ready, revoke RPC execution from `PUBLIC` and `anon`; grant only to `authenticated` or a narrower approved role for each operation.
@@ -91,7 +91,17 @@ environment
 
 - Authentication: required.
 - Authorization: own profile only.
-- Failure: `UNAUTHENTICATED`, `ACCOUNT_PROFILE_MISSING`, `ACCOUNT_DISABLED`.
+- Failure: `UNAUTHENTICATED`. An authenticated caller with no profile receives zero rows, mapped by the client to `ACCOUNT_PROFILE_MISSING`.
+- Disabled accounts receive their own row with `enabled = false`; this is authorization state, not permission to enter protected flows. Every protected RPC independently rejects disabled accounts with `ACCOUNT_DISABLED`.
+
+### `get_tracking_policy`
+
+- Operation: read-only PostgreSQL RPC.
+- Inputs: none.
+- Authentication: enabled driver or verified student.
+- Output: environment and the configured location collection interval, stale threshold, and unavailable threshold in seconds.
+- Initial demo values: 5-second collection interval, 30-second stale threshold, and 60-second unavailable threshold.
+- Direct table access to `smarttrack_runtime_settings` is denied; values are exposed only by this caller-checked RPC.
 
 ## Read operations
 
@@ -297,19 +307,21 @@ latest_position
 
 - Authentication: enabled driver.
 - Authorization: exact active trip owner, matching reservation, active bus/route, matching mode and environment.
+- GPS collection starts only after the authorized active trip is confirmed and stops immediately on local End Trip, logout, permission loss, or trip authorization loss.
 - Required transaction:
   - Lock `trip_latest_locations` and active trip.
   - Check `(trip_id, client_update_id)` for an existing accepted location; return an acknowledged duplicate instead of publishing a second update.
   - Insert an accepted receipt in `location_upload_receipts` only when the update passes validation.
   - Reject terminal trip and mismatched reservation.
   - Validate coordinate ranges and timestamp bounds.
-  - Reject stale capture time or non-monotonic `captured_at`.
+  - Reject capture times at least 30 seconds older than server receipt as `STALE_LOCATION`, and reject non-monotonic `captured_at`.
   - Update private latest location.
   - Update restricted student projection.
 - Failure:
   - `NOT_OWNER`
   - `TRIP_NOT_ACTIVE`
   - `INVALID_LOCATION`
+  - `STALE_LOCATION`
   - `INVALID_TIMESTAMP`
   - `OUT_OF_ORDER_LOCATION`
   - `INVALID_MODE`
@@ -318,9 +330,10 @@ latest_position
 Timestamp and duplicate behavior:
 
 - Non-finite or out-of-range coordinates are `INVALID_LOCATION`.
-- Missing, future-dated or out-of-policy capture timestamps are `INVALID_TIMESTAMP`.
+- Missing or future-dated capture timestamps are `INVALID_TIMESTAMP`; capture timestamps at the 30-second stale boundary or older are `STALE_LOCATION`.
 - A capture older than the latest accepted capture is `OUT_OF_ORDER_LOCATION`.
 - A repeated `(trip_id, client_update_id)` returns `accepted: true` with the original acknowledged result.
+- Student freshness uses `captured_at`: stale at 30 seconds; tracking unavailable at 60 seconds. A late idempotent retry returns its original receipt and does not republish a location.
 - Receipt cleanup is TBD and must not run before the approved offline retry window.
 
 ### `end_trip`
@@ -449,4 +462,31 @@ May use RLS-backed reads for:
 - route and stop details.
 - own profile.
 - student tracking projection.
+
+## Implemented database functions and validation status
+
+The local migration `20270101010001_create_trusted_transport_operations.sql` defines:
+
+- `get_my_authorization()` for caller-owned profile authorization state; no profile is represented by zero rows and disabled accounts receive `enabled = false`.
+- `get_tracking_policy()` for eligible callers to read the server-owned interval/freshness settings; `upload_trip_location` rejects new captures at or beyond the 30-second stale boundary.
+- `list_permitted_buses(p_search text)` with availability but no owner details.
+- `reserve_bus`, `cancel_reservation`, `start_trip`, `upload_trip_location`, `end_trip`, `retry_end_trip`, and `reconcile_my_trip_state`.
+- Maintainer-only checked functions for provisioning a driver profile for an existing Auth user, managing the exact-domain allowlist, enabling/disabling accounts/buses/routes/stops, creating and editing route metadata and buses, adding ordered points/stops, assigning routes, and explicit reservation/trip recovery.
+
+The local migration `20270101010000_create_transport_and_tracking_schema.sql` defines RLS-protected transport tables and publishes only `student_bus_tracking` to Supabase Realtime. Route geometry and stops are available only to eligible authenticated users for enabled routes currently assigned to enabled demo buses. All later-stage functions check the authenticated caller in the database, use `SECURITY DEFINER` with an empty search path, are owned by `postgres`, revoke `PUBLIC`/`anon`/`service_role`, and grant execution to `authenticated`; maintainer operations also check the caller's trusted profile through `is_maintainer()`.
+
+The transport operations are deployed only to the development project. Read-only catalog checks confirmed their owner, SECURITY DEFINER status, empty search paths, scoped grants, table RLS and tracking policy values. The owner reports the 41-assertion transport suite passed 41/41 with fixture cleanup; post-deployment `db lint` was blocked before linting by CLI PostgreSQL password authentication (SQLSTATE `28P01`). The operations are restricted to `demo` and are not production-ready or portable to the separate production project without reviewed environment configuration. Student Auth signup/profile creation remains closed until the exact domain and project-environment configuration are approved. The domain-management function does not enable signup. Driver provisioning links an existing Auth identity to a trusted driver profile; it does not create Auth users or use a client-side privileged key. Auth-user creation and initial maintainer bootstrap remain unexecuted. Approved GPS history, authorized trip replay and route schedules are not present in the deployed schema; retention, replay authorization/window, schedule semantics and import-write transaction contract remain implementation gates. A local CSV preflight validator is available; it performs no database writes.
+
+## College transportation CSV preflight
+
+Run `node scripts/validate-transport-csv.mjs <csv-directory>` before any reviewed onboarding operation. The directory must contain these exact UTF-8 header schemas:
+
+```text
+routes.csv:       route_key,name,direction,origin,destination
+buses.csv:        bus_number,route_key
+route_points.csv: route_key,sequence,latitude,longitude
+stops.csv:        route_key,sequence,name,latitude,longitude
+```
+
+The validator checks required fields, CSV quoting, duplicate route keys/names, bus numbers and route-local sequence numbers, route references, numeric ranges, and minimum route geometry/stop presence. It is an offline preflight only: it neither connects to Supabase nor writes data. A transactional, remotely duplicate-aware import operation remains pending review; do not call the existing row-at-a-time maintainer RPCs as if a multi-file import were atomic.
 

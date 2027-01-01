@@ -1,6 +1,6 @@
 # SmartTrack Backend Architecture and Security Audit
 
-Status: audit complete. Planning only. No implementation, migration or Supabase connection was performed.
+Status: audit complete; its implementation-status statement below reflects the state at audit time. Since then, the reviewed Phase 1 foundation migrations have been applied only to the development project `bdinqnoxrguzkkqrdesp`; later backend stages remain unimplemented.
 
 Audit basis:
 
@@ -33,7 +33,7 @@ Finding counts:
 - Student seat/passenger reservations are not required and are absent.
 - `trips`, `reservations`, `trip_latest_locations` and `account_profiles` are private operational records.
 - `student_bus_tracking` should be a physical PostgreSQL table to support Postgres Changes subscriptions.
-- Latest position only is sufficient for MVP; full GPS history is excluded pending approval.
+- Latest position only is the current deployed behavior. Full GPS history and authorized replay are now approved scope; retention, replay authorization/window and audit rules remain TBD before implementation.
 - Terminal trips reject later location writes.
 
 ## Findings

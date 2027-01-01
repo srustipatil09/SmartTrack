@@ -53,4 +53,5 @@ supabase/.branches/
 # Local credentials
 credentials.json
 service-account*.json
+supabase/signing_keys.json
 

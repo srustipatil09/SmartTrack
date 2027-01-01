@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Pressable,
   SafeAreaView,
   StyleSheet,
   Text,
@@ -14,12 +13,29 @@ import { colors } from '../theme/tokens';
 export type DemoRole = 'student' | 'driver';
 
 type LoginScreenProps = {
+  backendConfigured: boolean;
+  busy: boolean;
+  error: string | null;
+  onSignIn: (email: string, password: string) => Promise<void>;
   onEnterDemo: (role: DemoRole) => void;
 };
 
-export function LoginScreen({ onEnterDemo }: LoginScreenProps) {
+export function LoginScreen({
+  backendConfigured,
+  busy,
+  error,
+  onSignIn,
+  onEnterDemo,
+}: LoginScreenProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+
+  async function submit() {
+    if (!email.trim() || !password) {
+      return;
+    }
+    await onSignIn(email.trim(), password);
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -39,17 +55,29 @@ export function LoginScreen({ onEnterDemo }: LoginScreenProps) {
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="email-address"
-            placeholder="Account email (mock only)"
+            placeholder="Account email"
           />
           <TextField
             label="Password"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
-            placeholder="Password (not sent anywhere)"
+            placeholder="Password"
           />
           <Text style={styles.mockNotice}>
-            Demo access only. These fields are not authenticated or transmitted.
+            {backendConfigured
+              ? 'Sign in with an account created and approved for SmartTrack development.'
+              : 'Backend sign-in is unavailable until public Supabase configuration is added to this build.'}
+          </Text>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <PrimaryButton
+            label={busy ? 'Signing in...' : 'Sign in'}
+            onPress={() => void submit()}
+            disabled={!backendConfigured || busy || !email.trim() || !password}
+          />
+
+          <Text style={styles.mockNotice}>
+            The following previews use synthetic mock data and do not authenticate.
           </Text>
           <PrimaryButton
             label="Preview Student experience (mock)"
@@ -59,9 +87,6 @@ export function LoginScreen({ onEnterDemo }: LoginScreenProps) {
             label="Preview Driver experience (mock)"
             onPress={() => onEnterDemo('driver')}
           />
-          <Text style={styles.placeholder}>
-            Signup, verification, and password recovery are not connected.
-          </Text>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -125,5 +150,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
+  },
+  error: {
+    color: '#A61B1B',
+    fontSize: 13,
+    lineHeight: 18,
   },
 });

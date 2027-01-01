@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Product | SmartTrack |
-| Revision | 2.0 — Single mobile application |
+| Revision | 2.1 — Owner-approved scope amendment |
 | Date | 31 December 2026 |
 | Status | Development baseline; remaining implementation decisions listed in Section 15 |
 | Target platform | Android only for MVP |
@@ -24,6 +24,9 @@ User-confirmed decisions:
 - Development in VS Code.
 - Background GPS tracking is a mandatory product requirement: drivers must not need to keep the app visible during normal journeys.
 - Google Stitch is the visual design reference. The latest single-app prompt replaces the earlier two-interface web/mobile prompt.
+- Owner-approved scope amendment: SmartTrack includes a complete college transportation database, trusted administrative backend operations, validated college data onboarding, extensive GPS history, authorized trip replay, and ETA refinement using historical travel data. These capabilities do not authorize a separate administrator interface, public driver registration, traffic APIs, or client-side privileged credentials.
+- Administrative actions remain available only through reviewed trusted RPCs, Supabase Dashboard operations, and reviewed administrative scripts. No administrator web application or Android administrator screens are in scope.
+- GPS-history retention, replay authorization/window, schedule semantics, and historical ETA acceptance thresholds remain TBD and must be approved before dependent persistent behavior is deployed.
 
 **Requirements authority:** This PRD governs scope, functionality, data security and acceptance. Stitch governs the visual design. If a mockup omits a required interaction or error state, implement that requirement consistently with the design system. Changes to core behavior or the technology stack require approval.
 
@@ -240,7 +243,7 @@ Backend invariants:
 | Offline | Active trip, no fresh valid position beyond extended threshold | Offline message, labeled last known position, no current ETA |
 | Inactive / Trip Ended | No active trip | No live tracking; route information remains available |
 
-Proposed freshness defaults: delayed after 20 seconds, offline after 60 seconds since the last valid fresh position. Start grace period, stationary behavior, battery impact and thresholds require testing. Simulation is an additional mode label, not a replacement for freshness state.
+Approved initial demo freshness policy: collect/update every 5 seconds, mark the location stale at 30 seconds, and mark tracking unavailable after 60 seconds without a fresh update. Physical-device behavior, start grace period, stationary behavior and battery impact still require testing. Simulation is an additional mode label, not a replacement for freshness state.
 
 ### 6.6 Estimated arrival time (ETA)
 
@@ -263,7 +266,7 @@ Algorithm:
 6. Recalculate on new valid positions or a selected stop change. When stationary or speed is unreliable, use only an approved realistic fallback; otherwise display ETA unavailable.
 7. Show ETA unavailable for stale/missing GPS, missing geometry, significantly off-route positions, uncertain progress, already-passed stops or unusable speed. Do not silently substitute a made-up value.
 
-Route speed calibration, distance tolerance, stop reach tolerance and ETA validation plan remain configurable/TBD. Live traffic APIs, automatic rerouting and AI prediction are intentionally excluded.
+Route speed calibration, distance tolerance, stop reach tolerance and ETA validation plan remain configurable/TBD. Historical trip data may refine ETA estimates after privacy, retention, minimum-sample, and validation rules are approved. Live traffic APIs, automatic rerouting and AI prediction remain excluded.
 
 ### 6.7 Connectivity, recovery and simulation
 
@@ -291,13 +294,17 @@ Final SQL schema/migrations must enforce the data contract. These are logical en
 | Reservations | ID, driver owner, bus, state, reserved/released timestamps |
 | Trips | ID, reservation/bus/route references, authorized tracking mode, start/end timestamps, state |
 | Latest valid location | Trip/bus reference, coordinates, capture timestamp, server receipt time, optional accuracy/speed |
-| Student tracking projection | Bus number, permitted route/stops and latest bus position, status/freshness, mode and last update; excludes driver identity |
+| GPS history | Authorized trip location records sufficient for approved history/replay; retention and access window TBD |
+| Student tracking projection | Bus number, permitted route and latest bus position/mode/timestamps; the app derives freshness from the approved policy. It excludes driver identity. Route geometry and stops are read separately under RLS. |
+| Route schedules | Approved route/bus service schedules; service calendar, timezone, and effective-date semantics TBD |
 
 - Separate private authorization/profile, reservation and trip records from permitted student tracking projection.
 - Use Supabase PostgreSQL constraints, Row Level Security (RLS) and transaction-safe authorized operations. Authenticated students receive only authorized tracking reads, not private account data or driver writes. Unverified emails and unauthenticated users cannot receive tracking data.
 - Driver writes require enabled driver role, active matching reservation, ongoing trip and allowed tracking mode. Reject arbitrary client trip IDs and out-of-order/stale positions.
 - Use Supabase Realtime for permitted update channels/projections; secure subscriptions and test their actual payloads, not merely UI content. Design refresh fallback as necessary.
-- Minimize location retention: latest position and necessary trip lifecycle data are sufficient for MVP. Full location history, replay and analytics are excluded. Actual cleanup, last-known retention and recovery durations need college approval.
+- Preserve extensive GPS history and provide trip replay only to authorized users under an approved retention, access-window, and audit policy. Do not retain or expose history until those rules are defined and tested. Analytics suites remain excluded.
+- Support schedule management only after the college's service-calendar, timezone, effective-period, and assignment semantics are specified.
+- Provide validated CSV onboarding for approved college transportation data through reviewed trusted administrative tooling; detect duplicate records and report row-level validation errors before writes. Do not invent college route or bus data.
 - Seed demo buses, routes and stops separately from production. Real data requires college-provided geometry, directions, stops and bus identifiers.
 
 ### 7.2 Security and privacy requirements
@@ -483,8 +490,11 @@ All Must requirements require recorded evidence. The following acceptance scenar
 | AC-30 | Maintainer recovery | Authorized maintainer resolves abandoned reservation/trip and old owner writes are denied. |
 | AC-31 | Android build and configuration | Installable test build runs on agreed Android devices; Google Maps key/config, auth recovery and background service operate as intended. |
 | AC-32 | Subscription authorization | Unauthenticated, unverified or ineligible clients cannot obtain tracking payloads; permitted subscriptions expose no private driver data. |
+| AC-33 | Trip history and replay | Authorized replay is restricted to permitted trips and approved time windows; unauthorized identities and expired retention windows are denied. |
+| AC-34 | College data onboarding | Invalid and duplicate CSV rows are reported without partial unsafe writes; accepted rows use trusted operations and preserve database constraints. |
+| AC-35 | Schedule management | Approved schedule records validate service dates, timezone, route and bus assignment; behavior follows the finalized schedule contract. |
 
-**Critical release gates:** AC-07/08 (reservation integrity), AC-11/12 (real background GPS), AC-15/16 (accurate authorized tracking), AC-18/19 (ETA correctness), AC-22/23 (end trip and release), AC-01/02/04/06/32 (security/privacy). A working simulation or static design is not proof that these pass.
+**Critical release gates:** AC-07/08 (reservation integrity), AC-11/12 (real background GPS), AC-15/16 (accurate authorized tracking), AC-18/19 (ETA correctness), AC-22/23 (end trip and release), AC-01/02/04/06/32/33/34 (security/privacy and data onboarding). A working simulation or static design is not proof that these pass.
 
 ## 13. MVP scope and development stages
 
@@ -498,6 +508,9 @@ All Must requirements require recorded evidence. The following acceptance scenar
 - End Trip confirmation, pending completion handling and summary.
 - Isolated, labeled simulated GPS mode.
 - Restricted backend policies, transaction-safe reservation/trip operations and secure data projection.
+- Trusted backend administration for approved buses, routes, stops, geometry, schedules, assignments, and account provisioning; no admin interface.
+- Validated CSV onboarding for college transportation data using synthetic development fixtures until real approved data is supplied.
+- Extensive GPS history, authorized trip replay, and privacy-reviewed history-informed ETA refinement, subject to approved retention/access/validation policies.
 - Usable native screens matching the Stitch brief; error/recovery states.
 - Android build, database migrations, configuration notes and acceptance test evidence.
 
@@ -509,17 +522,19 @@ All Must requirements require recorded evidence. The following acceptance scenar
 4. **Background GPS proof:** Configure a physical Android development build, Expo Location/TaskManager and foreground service permissions; prove real updates during screen lock/minimization and stop behavior. Resolve blockers before expanding UI.
 5. **Student tracking:** Configure Google Maps, interactive route and stop map, permitted Realtime updates, status/freshness and switching.
 6. **ETA and simulation:** Implement route-aware ETA, deterministic demo mode, connectivity recovery and completion summary.
-7. **Integration and validation:** Match Stitch screens, run real-device and backend acceptance tests, verify privacy/security, document limitations and produce the Android deliverable.
+7. **History, schedules and onboarding:** Define retention and replay authorization, schedule semantics, and CSV contracts; implement protected history/replay, schedule operations, and validated import scripts with focused database tests.
+8. **ETA refinement:** Validate route/segment historical travel-time inputs and minimum-sample/fallback rules before using history to refine ETA. No traffic or AI prediction service.
+9. **Integration and validation:** Match Stitch screens, run real-device and backend acceptance tests, verify privacy/security, document limitations and produce the Android deliverable.
 
 ## 14. Out-of-scope traps and constraints
 
 ### 14.1 Do not build
 
 - Separate driver or student applications, public desktop/mobile website, iOS build or web hosting deployment.
-- Separate administrator dashboard, fleet management portal, attendance, payroll or ticketing.
+- Separate administrator dashboard, fleet management portal, attendance, payroll or ticketing. Trusted administrative backend operations and reviewed scripts are in scope.
 - Payments, seat reservations, fee management, messaging, notification campaigns or student location tracking.
 - AI ETA, traffic-aware API, automatic route optimization/rerouting, vehicle sensors or dedicated hardware trackers.
-- Full GPS archives, route replay, reports/CSV exports, analytics suites or multi-college SaaS.
+- Analytics suites or multi-college SaaS. Approved GPS history, authorized trip replay, historical ETA refinement, and CSV data onboarding are in scope under the policies above; analytics/report exports are not.
 - Public driver registration or self-selected role escalation.
 - Unapproved frameworks, map providers, dependencies, external APIs or features outside this PRD.
 
@@ -550,10 +565,13 @@ The major product decisions are confirmed. The following are outstanding impleme
 | T08 | Expo/Android configuration | Confirm SDK versions, application ID, foreground-service/location permissions, dev/release build method and secure session storage adapter |
 | T09 | Auth setup | Confirm approved email delivery/verification, Android recovery deep links, driver provisioning and demo credentials outside source control |
 | T10 | ETA calibration | Confirm representative speeds, off-route/stop tolerances and test accuracy with actual journeys |
-| T11 | Operating defaults | Approve or revise 5s update target, 20s delayed, 60s offline after real device/network tests |
+| T11 | Operating defaults | Initial demo values approved: 5s update, 30s stale, 60s unavailable; physical device/network validation remains pending |
 | T12 | Data retention and recovery | Confirm college policy for last known location retention, abandoned trips, reservation expiry and operational responsibility |
 | T13 | Capacity/budget | Confirm number of buses, concurrent students, connectivity assumptions and Supabase/Google Maps quotas |
 | T14 | Production distribution | Confirm whether internal APK distribution or an approved store release is required; MVP requires a runnable Android build, not a published store listing |
+| T15 | GPS-history privacy | Approve retention duration, replay-eligible roles/trips, replay window, and audit requirements before storing or exposing history |
+| T16 | Schedule model | Define service days, timezone, effective dates, cancellations, and bus/route assignment semantics before schedule migrations |
+| T17 | Historical ETA | Approve minimum sample counts, data-quality filters, fallback behavior, and measured acceptance criteria for history-informed ETA |
 
 **Ask before proceeding when:** a missing input blocks a dependent requirement; a new library or paid integration is needed; Google Maps API access cannot be configured; Android background behavior fails the agreed acceptance tests; security/privacy cannot be satisfied; or a scope change is proposed. Do not remove a confirmed Must feature or pretend it works.
 

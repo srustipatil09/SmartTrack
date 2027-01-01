@@ -181,7 +181,7 @@ export function calculateEta(input: EtaInput): EtaResult {
   ) {
     return unavailable('position-time-invalid');
   }
-  if (input.now - input.positionCapturedAt > input.policy.maxPositionAgeMs) {
+  if (input.now - input.positionCapturedAt >= input.policy.maxPositionAgeMs) {
     return unavailable('position-stale');
   }
   if (!input.route) {

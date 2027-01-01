@@ -1,6 +1,6 @@
 # SmartTrack Backend Audit Findings Closure
 
-Status: planning and closure only. No implementation, migration or Supabase connection has occurred.
+Status: this closure describes the design state at the time of the audit and does not claim implementation evidence. Since then, Phase 1 foundation migrations have been applied only to development project `bdinqnoxrguzkkqrdesp`; later implementation and complete test evidence remain outstanding.
 
 This document closes the 15 findings in `BACKEND_ARCHITECTURE_AUDIT.md`. It does not replace or rewrite the original audit, and it does not claim implementation testing.
 
