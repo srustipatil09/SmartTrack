@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { Coordinate, Route } from '../models/smartTrack';
+import { getTrackingPolicy } from './trackingPolicy';
 import { supabaseClient } from './supabase';
 import {
   parseDriverTripState,
@@ -57,6 +58,12 @@ export async function listPermittedBuses(
     throw error;
   }
   return resultRows(data).map(parsePermittedBus);
+}
+
+export function getStudentTrackingPolicy() {
+  return getTrackingPolicy({
+    rpc: () => getClient().rpc('get_tracking_policy'),
+  });
 }
 
 export async function getRouteDetails(routeId: string): Promise<Route> {

@@ -77,8 +77,12 @@ export function DriverTripOperations() {
   }, [synchronize]);
 
   useEffect(() => {
+  const timer = setTimeout(() => {
     void refresh();
-  }, [refresh]);
+  }, 0);
+
+  return () => clearTimeout(timer);
+}, [refresh]);
 
   async function selectBus(bus: PermittedBus) {
     if (operationLock.current || !ready || tripState) return;

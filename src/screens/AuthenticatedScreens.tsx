@@ -5,6 +5,7 @@ import { AppScaffold } from '../components/AppScaffold';
 import { InfoCard } from '../components/InfoCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { DriverTripOperations } from './DriverTripOperations';
+import { StudentLiveTracking } from './StudentLiveTracking';
 import type { AuthorizationProfile } from '../services/authorization';
 import {
   listPermittedBuses,
@@ -19,6 +20,29 @@ type Props = {
 };
 
 export function AuthenticatedScreens({
+  profile,
+  email,
+  onSignOut,
+}: Props) {
+  if (profile.role === 'student') {
+    return (
+      <StudentLiveTracking
+        email={email}
+        onSignOut={onSignOut}
+      />
+    );
+  }
+
+  return (
+    <AuthenticatedDriverScreens
+      profile={profile}
+      email={email}
+      onSignOut={onSignOut}
+    />
+  );
+}
+
+function AuthenticatedDriverScreens({
   profile,
   email,
   onSignOut,
@@ -44,8 +68,21 @@ export function AuthenticatedScreens({
   }, []);
 
   useEffect(() => {
-    void loadBuses();
-  }, [loadBuses]);
+    let active = true;
+    listPermittedBuses()
+      .then((result) => {
+        if (active) setBuses(result);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(userSafeTransportError(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function signOut() {
     setSigningOut(true);

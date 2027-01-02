@@ -11,6 +11,12 @@ export type TrackingFreshness =
   | 'stale'
   | 'unavailable';
 
+export type StudentTrackingDisplayState = {
+  freshness: TrackingFreshness;
+  label: string;
+  kind: 'live' | 'warning' | 'inactive' | 'error';
+};
+
 export const demoTrackingFreshnessPolicy: TrackingFreshnessPolicy = {
   locationUpdateIntervalMs: 5_000,
   staleAfterMs: 30_000,
@@ -53,4 +59,75 @@ export function getTrackingFreshness(input: {
     return 'stale';
   }
   return 'fresh';
+}
+
+export function getStudentTrackingDisplayState(input: {
+  hasProjection: boolean;
+  tripActive: boolean;
+  capturedAt: number | null;
+  now: number;
+  policy: TrackingFreshnessPolicy | null;
+}): StudentTrackingDisplayState {
+  if (!input.hasProjection) {
+    return {
+      freshness: 'unavailable',
+      label: 'Tracking data unavailable',
+      kind: 'error',
+    };
+  }
+
+  if (!input.tripActive) {
+    return {
+      freshness: 'inactive',
+      label: 'Inactive • No active trip',
+      kind: 'inactive',
+    };
+  }
+
+  if (!input.policy) {
+    return {
+      freshness: 'unavailable',
+      label: 'Tracking policy unavailable',
+      kind: 'error',
+    };
+  }
+
+  const freshness = getTrackingFreshness({
+    tripActive: true,
+    capturedAt: input.capturedAt,
+    now: input.now,
+    policy: input.policy,
+  });
+
+  if (freshness === 'inactive') {
+    return {
+      freshness,
+      label: 'Inactive • No active trip',
+      kind: 'inactive',
+    };
+  }
+
+  const states: Record<
+    Exclude<TrackingFreshness, 'inactive'>,
+    Omit<StudentTrackingDisplayState, 'freshness'>
+  > = {
+    waiting: {
+      label: 'Active trip • Waiting for first location',
+      kind: 'warning',
+    },
+    fresh: {
+      label: 'Live • Recent bus location',
+      kind: 'live',
+    },
+    stale: {
+      label: 'Signal delayed • Last known location',
+      kind: 'warning',
+    },
+    unavailable: {
+      label: 'Tracking unavailable • Last known location',
+      kind: 'error',
+    },
+  };
+
+  return { freshness, ...states[freshness] };
 }
