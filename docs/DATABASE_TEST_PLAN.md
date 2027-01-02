@@ -1,6 +1,6 @@
 # SmartTrack Database and Security Test Plan
 
-Status: The seven reviewed migrations are applied only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported Dashboard results: foundation 82/82 passed and transportation 41/41 passed; fixture cleanup was confirmed. Post-deployment schema lint remains unverified because CLI database authentication failed with SQLSTATE `28P01`. No migrations from the current integration batch have been applied.
+Status: Eight migrations are applied only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported Dashboard results for the deployed schema: foundation 82/82 and transportation 41/41 passed with cleanup confirmed. The new history/replay migration is local and unapplied; its 30-assertion Dashboard runner has not been executed. Post-deployment schema lint remains unverified because CLI database authentication failed with SQLSTATE `28P01`.
 
 ## Test environments
 
@@ -15,7 +15,7 @@ No demo credentials or seeded GPS positions may be copied into production.
 ## Current hosted validation evidence
 
 - Supabase CLI v3.8.0 is installed locally. The linked reference and CLI target both identify project `SmartTrack` / `bdinqnoxrguzkkqrdesp`. The CLI labels its target `production`; the project owner has designated it development-only and mapped to `demo`. Do not infer the environment from the CLI label.
-- Remote migration history contains seven deployed migrations: three foundation, two transportation, and two forward-only RPC corrections.
+- Remote migration history contains eight deployed migrations: three foundation, two transportation, and three forward-only transportation corrections.
 - Before transport deployment, read-only counts found zero Auth users/identities and Storage objects/buckets, and no transportation tables. After deployment, read-only checks confirmed zero Auth users, one `demo` runtime-settings row, RLS enabled on all 12 transport/settings tables, 26 postgres-owned SECURITY DEFINER functions with empty search paths, scoped geometry policies, private settings-table ACLs, and an authenticated-only tracking-policy RPC.
 - The already-recorded `supabase backups list` result was empty, with PITR disabled. The project owner explicitly accepts this limited risk for the empty development-only foundation deployment; do not repeat the backup check. Production backup requirements are unchanged.
 - The CLI can produce a logical schema dump, but Supabase documents that these dumps omit Auth/Storage schema changes and migration history. No dump was created; this was not treated as an adequate substitute for a verified project restore point ([Supabase backup documentation](https://supabase.com/docs/guides/platform/backups)).
@@ -26,6 +26,12 @@ No demo credentials or seeded GPS positions may be copied into production.
 - `supabase test db --yes --remote=bdinqnoxrguzkkqrdesp ...` stopped with `DockerRunError: docker: command not found (podman also not found)`. The pgTAP runner did not start and no assertions ran. This CLI invocation needs a local Docker/Podman runtime for `pg_prove`, even with a remote database target.
 - The test file remains one SQL file with `BEGIN` and a final `ROLLBACK`. Supabase's pgTAP guide documents that transaction pattern. Since `pg_prove` did not launch, runtime transaction behavior and assertion results are unverified. No fixture changes remain, confirmed by post-attempt counts.
 - The 41-assertion transport suite covers schema/ACL/RLS, approved tracking settings, route-geometry environment isolation, stale-location rejection and core lifecycle behavior. The user reports that the Dashboard runner `002_transport_and_trip_operations_dashboard.sql` passed 41/41 after the deployed forward corrections; fixture cleanup was confirmed. The separate CLI pgTAP path still requires Docker/Podman, which is unavailable.
+
+### Local history/replay migration test (not run)
+
+The forward-only migration is `20270102180000_add_location_history_and_historical_eta.sql`. Its transaction-scoped Dashboard runner is `supabase/sql-editor/003_history_and_eta_dashboard.sql` with a 30-assertion plan and final `ROLLBACK`. It covers append-only table ACL/RLS, snapshot creation, authorized/idempotent history recording, null-sample rejection, Driver ownership, Student raw-history denial, completed-trip listing, environment isolation, simulation exclusion, the five-sample ETA minimum and preservation of existing trip/location operations.
+
+This runner has not been executed against either a local database or the hosted project. Do not count its assertions as passed. After separately reviewing and approving the migration, apply it only to the designated development project, then run the complete SQL Editor file in one transaction on that same project and verify its `SUMMARY` row reports planned/reported/passed `30` and failed `0`. Confirm rollback fixture cleanup with read-only checks. Do not use `db push`, `db reset`, or migration repair without explicit approval.
 
 ### Development-only no-backup exception
 

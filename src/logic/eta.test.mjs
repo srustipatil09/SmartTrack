@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calculateEta } from './eta.ts';
+import {
+  calculateEta,
+  calculateHistoryAssistedEta,
+} from './eta.ts';
 
 const route = {
   id: 'north',
@@ -129,5 +132,131 @@ test('does not expose ETA when no active trip or route geometry exists', () => {
   assert.deepEqual(
     calculateEta(input({ route: { ...route, geometry: [] } })),
     { status: 'unavailable', reason: 'route-geometry-missing' },
+  );
+});
+
+test('assists a later-stop ETA with validated historical segment medians', () => {
+  const historyRoute = {
+    ...route,
+    stops: [
+      {
+        id: 'stop-b',
+        name: 'Stop B',
+        order: 2,
+        coordinate: { latitude: 0, longitude: 0.01 },
+      },
+      stop,
+    ],
+  };
+  const result = calculateHistoryAssistedEta(
+    input({
+      position: { latitude: 0, longitude: 0.005 },
+      route: historyRoute,
+    }),
+    [
+      {
+        routeId: historyRoute.id,
+        direction: historyRoute.direction,
+        fromStopId: 'stop-b',
+        toStopId: stop.id,
+        fromSequence: 2,
+        toSequence: 3,
+        medianSeconds: 120.5,
+        sampleCount: 5,
+        minimumSampleCount: 5,
+      },
+    ],
+  );
+
+  assert.equal(result.status, 'available');
+  assert.equal(result.source, 'history-assisted');
+  assert.equal(result.historicalSegmentsUsed, 1);
+  assert.equal(result.minutes, 3);
+});
+
+test('falls back to live-speed ETA when history is insufficient or incompatible', () => {
+  const historyRoute = {
+    ...route,
+    stops: [
+      {
+        id: 'stop-b',
+        name: 'Stop B',
+        order: 2,
+        coordinate: { latitude: 0, longitude: 0.01 },
+      },
+      stop,
+    ],
+  };
+  const etaInput = input({
+    position: { latitude: 0, longitude: 0.005 },
+    route: historyRoute,
+  });
+  const segment = {
+    routeId: historyRoute.id,
+    direction: historyRoute.direction,
+    fromStopId: 'stop-b',
+    toStopId: stop.id,
+    fromSequence: 2,
+    toSequence: 3,
+    medianSeconds: 120,
+    sampleCount: 4,
+    minimumSampleCount: 5,
+  };
+
+  const insufficient = calculateHistoryAssistedEta(etaInput, [segment]);
+  assert.equal(insufficient.status, 'available');
+  assert.equal(insufficient.source, 'live-speed');
+
+  const incompatible = calculateHistoryAssistedEta(etaInput, [
+    { ...segment, direction: 'reverse', sampleCount: 5 },
+  ]);
+  assert.equal(incompatible.status, 'available');
+  assert.equal(incompatible.source, 'live-speed');
+});
+
+test('history does not override unavailable live position or speed states', () => {
+  const historyRoute = {
+    ...route,
+    stops: [
+      {
+        id: 'stop-b',
+        name: 'Stop B',
+        order: 2,
+        coordinate: { latitude: 0, longitude: 0.01 },
+      },
+      stop,
+    ],
+  };
+  const segment = {
+    routeId: historyRoute.id,
+    direction: historyRoute.direction,
+    fromStopId: 'stop-b',
+    toStopId: stop.id,
+    fromSequence: 2,
+    toSequence: 3,
+    medianSeconds: 120,
+    sampleCount: 5,
+    minimumSampleCount: 5,
+  };
+  assert.deepEqual(
+    calculateHistoryAssistedEta(
+      input({
+        route: historyRoute,
+        positionCapturedAt: now - policy.maxPositionAgeMs,
+      }),
+      [segment],
+    ),
+    { status: 'unavailable', reason: 'position-stale' },
+  );
+  assert.deepEqual(
+    calculateHistoryAssistedEta(
+      input({
+        route: historyRoute,
+        position: { latitude: 0, longitude: 0.005 },
+        speedKmh: null,
+      }),
+      [segment],
+    ),
+    { status: 'unavailable', reason: 'speed-unavailable' },
   );
 });

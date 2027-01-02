@@ -1,6 +1,6 @@
 # SmartTrack Backend Implementation Plan
 
-Status: Seven migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported pgTAP results are 82/82 foundation and 41/41 transportation assertions passed with fixture cleanup confirmed. The transportation schema includes the approved 5-second collection interval, 30-second stale boundary, 60-second unavailable state, stale-write rejection and scoped route-point/stop RLS. Read-only checks confirmed settings, RLS, function ownership/configuration and ACLs. Post-transport schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`); production recovery requirements are unchanged. Local Android integration now covers SecureStore-backed Supabase sessions, trusted authorization resolution, bus/reservation/trip RPCs and the restricted student tracking projection. It has not yet been validated against a provisioned account or physical device. No new migration has been deployed.
+Status: Eight migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported pgTAP results for that deployed schema are 82/82 foundation and 41/41 transportation assertions passed with fixture cleanup confirmed. The local, unapplied `20270102180000_add_location_history_and_historical_eta.sql` prepares append-only history, authorized replay and aggregate ETA. Its 30-assertion Dashboard runner has not been executed. Post-transport schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`); no migration from this batch has been deployed.
 
 ## Objective
 
@@ -37,8 +37,9 @@ Ordered migrations:
 2. `20270101010000`: demo-scoped transportation, reservation/trip, latest-position, receipt, completion-request, runtime-settings and student-projection tables; constraints, RLS, explicit read grants and restricted Realtime publication (applied to the approved development project).
 3. `20270101010001`: own-account authorization and tracking-policy resolution plus caller-checked driver, reservation, trip, location, completion, reconciliation and maintainer functions with explicit ownership/search paths/grants (applied to development; managed operations are restricted to `demo`).
 4. `20270101110000` and `20270101120000`: forward-only corrections for RPC output-column ambiguities and the trip conflict target (applied to development).
-5. Demo-only seed scripts and additional behavioral/security tests (not yet implemented).
-6. Approved next-stage scope: schedule objects, persistent GPS history, restricted replay, history-informed ETA inputs and validated CSV onboarding. No schema for these capabilities is deployed; history retention/replay authorization, schedule semantics and import format remain TBD and gate local migrations.
+5. `20270102180000_add_location_history_and_historical_eta.sql`: locally prepared forward-only append-only GPS history, route snapshots/fingerprints, owner/maintainer history RPCs and Student aggregate median ETA; not deployed. The companion Dashboard runner plans 30 assertions and has not run.
+6. Demo-only seed scripts and additional behavioral/security tests remain pending.
+7. Approved remaining scope: schedule objects and validated CSV onboarding. Retention duration, schedule semantics and import transaction details remain unresolved; no automatic history deletion is implemented.
 7. Local CSV onboarding preflight exists at `scripts/validate-transport-csv.mjs`; it validates four file formats without connecting to the database. A transactional importer and remote duplicate lookup are not implemented.
 
 Protected tables enable RLS when created. The Phase 1 82-assertion security suite passed before dependent migrations were applied. The transportation migrations are deployed only to the explicitly designated development project; they are demo-specific and must not be applied to production as-is.
@@ -66,7 +67,7 @@ Each migration must be reviewed before application integration.
 
 - The only current hosted target is project `SmartTrack`, reference `bdinqnoxrguzkkqrdesp`, designated development-only and mapped to `demo`. The CLI prints an environment label of `production`; this is not authoritative for this project's approved use. Never substitute another project reference.
 - CLI v3.8.0 supports remote dry-run, database lint, migration listing, and `supabase test db --remote=<ref>`. Remote lint does not need Docker, but the test command needs a local Docker/Podman runtime for `pg_prove`.
-- Remote history contains seven migrations, including two forward-only transportation RPC corrections. No migration from the current integration batch has been deployed.
+- Remote history contains eight migrations, including three forward-only transportation corrections. The locally prepared history/ETA migration is unapplied.
 - Foundation remote lint reported no schema errors. The post-transport lint attempt failed before linting because `cli_login_postgres` password authentication returned SQLSTATE `28P01`. CLI `test db` still requires local Docker/Podman, so the 41 transport assertions remain unexecuted.
 - Post-transport read-only checks confirmed zero Auth users, RLS on all 12 settings/transport tables, 26 postgres-owned SECURITY DEFINER functions with empty search paths, scoped route geometry policies, private settings table access, and correct tracking-policy RPC grants/settings.
 - The already-recorded backup listing contained no backup data and PITR was disabled. The user explicitly accepts that limited recovery risk only for the empty development-only project; do not repeat the backup check for this task.

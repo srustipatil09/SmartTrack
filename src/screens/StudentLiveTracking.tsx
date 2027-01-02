@@ -13,10 +13,11 @@ import { PrimaryButton } from '../components/PrimaryButton';
 import { StatusBadge } from '../components/StatusBadge';
 import { SmartTrackMap } from '../components/SmartTrackMap';
 import {
-  calculateEta,
+  calculateHistoryAssistedEta,
   type EtaPolicy,
   type EtaResult,
   type EtaUnavailableReason,
+  type HistoricalEtaSegment,
 } from '../logic/eta';
 import {
   getStudentTrackingDisplayState,
@@ -24,6 +25,7 @@ import {
 } from '../logic/trackingFreshness';
 import {
   getRouteDetails,
+  getStudentHistoricalEtaSegments,
   getStudentTrackingPolicy,
   getTrackingProjection,
   listPermittedBuses,
@@ -42,6 +44,8 @@ type Props = {
 
 type ConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting';
 
+const EMPTY_HISTORICAL_ETA_SEGMENTS: HistoricalEtaSegment[] = [];
+
 const studentTabs: AppTab[] = [
   { id: 'home', label: 'Home' },
   { id: 'tracking', label: 'Track Bus' },
@@ -55,6 +59,21 @@ const liveEtaTolerances: Pick<
   routeMatchToleranceMeters: 100,
   stopReachedToleranceMeters: 50,
 };
+
+function routeCompatibilityKey(route: Route): string {
+  return JSON.stringify([
+    route.id,
+    route.direction,
+    route.geometry.map(({ latitude, longitude }) => [latitude, longitude]),
+    route.stops.map(({ id, order, coordinate }) => [
+      id,
+      order,
+      coordinate.latitude,
+      coordinate.longitude,
+    ]),
+  ]);
+}
+
 export function StudentLiveTracking({ email, onSignOut }: Props) {
   const [activeTab, setActiveTab] = useState('home');
   const [query, setQuery] = useState('');
@@ -71,6 +90,12 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
     useState<TrackingFreshnessPolicy | null>(null);
   const [policyError, setPolicyError] = useState(false);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [historicalEtaData, setHistoricalEtaData] = useState<{
+    routeKey: string;
+    segments: HistoricalEtaSegment[];
+  } | null>(null);
+  const [historicalEtaErrorKey, setHistoricalEtaErrorKey] =
+    useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('idle');
   const [trackingError, setTrackingError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -238,14 +263,50 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
     };
   }, [selectedBusId, selectedRouteId]);
 
+  useEffect(() => {
+    let active = true;
+    if (!currentRoute) {
+      return () => {
+        active = false;
+      };
+    }
+    const routeKey = routeCompatibilityKey(currentRoute);
+    void getStudentHistoricalEtaSegments(currentRoute)
+      .then((segments) => {
+        if (active) {
+          setHistoricalEtaData({ routeKey, segments });
+          setHistoricalEtaErrorKey(null);
+        }
+      })
+      .catch(() => {
+        if (active) setHistoricalEtaErrorKey(routeKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentRoute]);
+
   const selectedStop: Stop | null =
     currentRoute?.stops.find((stop) => stop.id === selectedStopId) ?? null;
+  const currentRouteKey = currentRoute
+    ? routeCompatibilityKey(currentRoute)
+    : null;
+  const historicalEtaSegments = useMemo(() => {
+    if (!currentRouteKey || historicalEtaData?.routeKey !== currentRouteKey) {
+      return EMPTY_HISTORICAL_ETA_SEGMENTS;
+    }
+    return historicalEtaData.segments;
+  }, [currentRouteKey, historicalEtaData]);
+  const historicalEtaLoading =
+    currentRouteKey !== null &&
+    historicalEtaData?.routeKey !== currentRouteKey &&
+    historicalEtaErrorKey !== currentRouteKey;
 
   const eta: EtaResult = useMemo(() => {
     if (!liveEtaTolerances || !trackingPolicy) {
       return { status: 'unavailable', reason: 'configuration-unavailable' };
     }
-    return calculateEta({
+    const etaInput = {
       tripActive: currentProjection?.activeTrip === true,
       position:
         currentProjection?.latitude !== null &&
@@ -265,8 +326,16 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
         maxPositionAgeMs: trackingPolicy.staleAfterMs,
         ...liveEtaTolerances,
       },
-    });
-  }, [currentProjection, currentRoute, now, selectedStop, trackingPolicy]);
+    };
+    return calculateHistoryAssistedEta(etaInput, historicalEtaSegments);
+  }, [
+    currentProjection,
+    currentRoute,
+    historicalEtaSegments,
+    now,
+    selectedStop,
+    trackingPolicy,
+  ]);
 
   const trackingState = getStudentTrackingDisplayState({
     hasProjection: currentProjection !== null,
@@ -524,6 +593,16 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
               title="Estimated arrival"
               subtitle={selectedStop ? `Boarding stop: ${selectedStop.name}` : 'Select a boarding stop to check arrival status.'}
             >
+              {historicalEtaLoading ? (
+                <Text style={styles.caption}>
+                  Checking whether compatible completed-trip data is available…
+                </Text>
+              ) : null}
+              {historicalEtaErrorKey === currentRouteKey ? (
+                <Text style={styles.warning}>
+                  Historical ETA data is unavailable. A live-speed estimate will be used when its inputs are valid.
+                </Text>
+              ) : null}
               {selectedStopId === null ? (
                 <Text style={styles.body}>Choose a stop from the ordered route list.</Text>
               ) : eta.status === 'available' ? (
@@ -532,6 +611,17 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
                   <Text style={styles.body}>
                     Approximate route distance: {eta.remainingDistanceKm.toFixed(2)} km
                   </Text>
+                  <Text style={styles.body}>
+                    ETA source:{' '}
+                    {eta.source === 'history-assisted'
+                      ? `history-assisted (${eta.historicalSegmentsUsed} completed-trip segments)`
+                      : 'current reported speed'}
+                  </Text>
+                  {eta.source === 'history-assisted' ? (
+                    <Text style={styles.caption}>
+                      Current speed estimates travel to the next stop; compatible completed real trips supply median times for later stop segments.
+                    </Text>
+                  ) : null}
                 </>
               ) : (
                 <Text style={styles.body}>{etaUnavailableMessage(eta)}</Text>

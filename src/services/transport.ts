@@ -3,6 +3,14 @@ import type { Coordinate, Route } from '../models/smartTrack';
 import { getTrackingPolicy } from './trackingPolicy';
 import { supabaseClient } from './supabase';
 import {
+  parseCompletedTrip,
+  parseHistoricalEtaSegments,
+  parseTripHistoryLocationPage,
+  type CompletedTrip,
+  type TripHistoryLocation,
+} from './historyContracts';
+import type { HistoricalEtaSegment } from '../logic/eta';
+import {
   parseDriverTripState,
   parsePermittedBus,
   parseRoutePoint,
@@ -19,6 +27,11 @@ export type {
   PermittedBus,
   TrackingProjection,
 } from './transportContracts';
+export type {
+  CompletedTrip,
+  TripHistoryLocation,
+  TripMode,
+} from './historyContracts';
 
 function getClient() {
   if (!supabaseClient) {
@@ -170,6 +183,72 @@ export async function reconcileDriverState(): Promise<DriverTripState | null> {
   if (error) throw error;
   const value = resultRows(data)[0];
   return value === undefined ? null : parseDriverTripState(value);
+}
+
+function validateHistoryPage(
+  limit: number,
+  offset: number,
+  maximumLimit = 500,
+): void {
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > maximumLimit ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0
+  ) {
+    throw new Error('Trip history page request is invalid.');
+  }
+}
+
+export async function listMyCompletedTrips(
+  limit = 25,
+  offset = 0,
+): Promise<CompletedTrip[]> {
+  validateHistoryPage(limit, offset, 100);
+  const { data, error } = await getClient().rpc('list_my_completed_trips', {
+    p_limit: limit,
+    p_offset: offset,
+  });
+  if (error) throw error;
+  return resultRows(data).map(parseCompletedTrip);
+}
+
+export async function getMyTripLocationHistoryPage(input: {
+  tripId: string;
+  mode: 'real' | 'simulation';
+  limit?: number;
+  offset?: number;
+  afterCapturedAt?: number | null;
+}): Promise<TripHistoryLocation[]> {
+  const limit = input.limit ?? 500;
+  const offset = input.offset ?? 0;
+  validateHistoryPage(limit, offset);
+  const { data, error } = await getClient().rpc(
+    'get_my_trip_location_history',
+    {
+      p_trip_id: input.tripId,
+      p_limit: limit,
+      p_offset: offset,
+    },
+  );
+  if (error) throw error;
+  return parseTripHistoryLocationPage(data, {
+    expectedTripId: input.tripId,
+    expectedMode: input.mode,
+    afterCapturedAt: input.afterCapturedAt,
+  });
+}
+
+export async function getStudentHistoricalEtaSegments(
+  route: Route,
+): Promise<HistoricalEtaSegment[]> {
+  const { data, error } = await getClient().rpc(
+    'get_student_historical_eta_segments',
+    { p_route_id: route.id },
+  );
+  if (error) throw error;
+  return parseHistoricalEtaSegments(resultRows(data), route);
 }
 
 async function callMutation<T>(

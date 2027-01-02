@@ -266,7 +266,7 @@ Algorithm:
 6. Recalculate on new valid positions or a selected stop change. When stationary or speed is unreliable, use only an approved realistic fallback; otherwise display ETA unavailable.
 7. Show ETA unavailable for stale/missing GPS, missing geometry, significantly off-route positions, uncertain progress, already-passed stops or unusable speed. Do not silently substitute a made-up value.
 
-Route speed calibration, distance tolerance, stop reach tolerance and ETA validation plan remain configurable/TBD. Historical trip data may refine ETA estimates after privacy, retention, minimum-sample, and validation rules are approved. Live traffic APIs, automatic rerouting and AI prediction remain excluded.
+Approved development tolerances are 100 metres for route matching and 50 metres for stop arrival. Historical ETA assistance may use only completed real trips with compatible route direction and unchanged geometry/stop fingerprints. It uses the median observed travel time between adjacent ordered stops and requires at least five completed observations per segment by default in development; a trusted maintainer can change that minimum. The current live reported speed estimates travel to the next stop, and historical segment medians estimate subsequent legs. If any required segment lacks sufficient compatible evidence, retain the deterministic live-speed ETA; preserve all existing unavailable, stale, off-route, reached and passed-stop outcomes. Label history-assisted estimates distinctly and expose aggregates only to eligible Students, never raw history. No prediction is made when the live position or movement inputs are unusable. This is a transparent estimate, not a claim of prediction accuracy. Live traffic APIs, automatic rerouting and external AI prediction remain excluded.
 
 ### 6.7 Connectivity, recovery and simulation
 
@@ -294,7 +294,7 @@ Final SQL schema/migrations must enforce the data contract. These are logical en
 | Reservations | ID, driver owner, bus, state, reserved/released timestamps |
 | Trips | ID, reservation/bus/route references, authorized tracking mode, start/end timestamps, state |
 | Latest valid location | Trip/bus reference, coordinates, capture timestamp, server receipt time, optional accuracy/speed |
-| GPS history | Authorized trip location records sufficient for approved history/replay; retention and access window TBD |
+| GPS history | Append-only trip location records with client update identity, capture/receipt timestamps, coordinates, accuracy, speed and mode; driver-owner and trusted environment-scoped maintainer retrieval; no raw Student access. Retention duration remains TBD; no automatic deletion is authorized. |
 | Student tracking projection | Bus number, permitted route and latest bus position/mode/timestamps; the app derives freshness from the approved policy. It excludes driver identity. Route geometry and stops are read separately under RLS. |
 | Route schedules | Approved route/bus service schedules; service calendar, timezone, and effective-date semantics TBD |
 
@@ -302,7 +302,7 @@ Final SQL schema/migrations must enforce the data contract. These are logical en
 - Use Supabase PostgreSQL constraints, Row Level Security (RLS) and transaction-safe authorized operations. Authenticated students receive only authorized tracking reads, not private account data or driver writes. Unverified emails and unauthenticated users cannot receive tracking data.
 - Driver writes require enabled driver role, active matching reservation, ongoing trip and allowed tracking mode. Reject arbitrary client trip IDs and out-of-order/stale positions.
 - Use Supabase Realtime for permitted update channels/projections; secure subscriptions and test their actual payloads, not merely UI content. Design refresh fallback as necessary.
-- Preserve extensive GPS history and provide trip replay only to authorized users under an approved retention, access-window, and audit policy. Do not retain or expose history until those rules are defined and tested. Analytics suites remain excluded.
+- Preserve GPS history and provide read-only trip replay to the owning Driver and trusted environment-scoped maintainers. Student clients receive only sufficiently sampled aggregate ETA segment medians. History is append-only; retention duration and any future deletion process remain TBD, so do not add automatic deletion. Replay does not modify trips, upload locations or affect live Student tracking. Analytics suites remain excluded.
 - Support schedule management only after the college's service-calendar, timezone, effective-period, and assignment semantics are specified.
 - Provide validated CSV onboarding for approved college transportation data through reviewed trusted administrative tooling; detect duplicate records and report row-level validation errors before writes. Do not invent college route or bus data.
 - Seed demo buses, routes and stops separately from production. Real data requires college-provided geometry, directions, stops and bus identifiers.

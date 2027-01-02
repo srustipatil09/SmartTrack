@@ -114,8 +114,8 @@ export const mockBusRoutes: Record<string, string> = {
 
 export const mockEtaPolicy = {
   maxPositionAgeMs: demoTrackingFreshnessPolicy.staleAfterMs,
-  routeMatchToleranceMeters: 250,
-  stopReachedToleranceMeters: 80,
+  routeMatchToleranceMeters: 100,
+  stopReachedToleranceMeters: 50,
 };
 
 export const mockFreshnessPolicy = {

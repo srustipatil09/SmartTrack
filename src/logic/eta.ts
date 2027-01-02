@@ -20,11 +20,25 @@ export type EtaResult =
       status: 'available';
       minutes: number;
       remainingDistanceKm: number;
+      source: 'live-speed' | 'history-assisted';
+      historicalSegmentsUsed?: number;
     }
   | {
       status: 'unavailable';
       reason: EtaUnavailableReason;
     };
+
+export type HistoricalEtaSegment = {
+  routeId: string;
+  direction: string;
+  fromStopId: string;
+  toStopId: string;
+  fromSequence: number;
+  toSequence: number;
+  medianSeconds: number;
+  sampleCount: number;
+  minimumSampleCount: number;
+};
 
 export type EtaPolicy = {
   maxPositionAgeMs: number;
@@ -153,15 +167,20 @@ function unavailable(reason: EtaUnavailableReason): EtaResult {
   return { status: 'unavailable', reason };
 }
 
-export function calculateEta(input: EtaInput): EtaResult {
+type EtaEvaluation = {
+  result: EtaResult;
+  positionProjection: Projection | null;
+};
+
+function evaluateEta(input: EtaInput): EtaEvaluation {
   if (!input.tripActive) {
-    return unavailable('trip-inactive');
+    return { result: unavailable('trip-inactive'), positionProjection: null };
   }
   if (!input.position) {
-    return unavailable('position-missing');
+    return { result: unavailable('position-missing'), positionProjection: null };
   }
   if (!isValidCoordinate(input.position)) {
-    return unavailable('position-invalid');
+    return { result: unavailable('position-invalid'), positionProjection: null };
   }
   if (
     !Number.isFinite(input.now) ||
@@ -172,32 +191,38 @@ export function calculateEta(input: EtaInput): EtaResult {
     !Number.isFinite(input.policy.stopReachedToleranceMeters) ||
     input.policy.stopReachedToleranceMeters < 0
   ) {
-    return unavailable('configuration-unavailable');
+    return {
+      result: unavailable('configuration-unavailable'),
+      positionProjection: null,
+    };
   }
   if (
     input.positionCapturedAt === null ||
     !Number.isFinite(input.positionCapturedAt) ||
     input.positionCapturedAt > input.now
   ) {
-    return unavailable('position-time-invalid');
+    return { result: unavailable('position-time-invalid'), positionProjection: null };
   }
   if (input.now - input.positionCapturedAt >= input.policy.maxPositionAgeMs) {
-    return unavailable('position-stale');
+    return { result: unavailable('position-stale'), positionProjection: null };
   }
   if (!input.route) {
-    return unavailable('route-missing');
+    return { result: unavailable('route-missing'), positionProjection: null };
   }
   if (
     input.route.geometry.length < 2 ||
     !input.route.geometry.every(isValidCoordinate)
   ) {
-    return unavailable('route-geometry-missing');
+    return {
+      result: unavailable('route-geometry-missing'),
+      positionProjection: null,
+    };
   }
   if (!input.selectedStop) {
-    return unavailable('stop-not-on-route');
+    return { result: unavailable('stop-not-on-route'), positionProjection: null };
   }
   if (!isValidCoordinate(input.selectedStop.coordinate)) {
-    return unavailable('stop-not-on-route');
+    return { result: unavailable('stop-not-on-route'), positionProjection: null };
   }
 
   const positionProjection = nearestRouteProjection(
@@ -205,13 +230,19 @@ export function calculateEta(input: EtaInput): EtaResult {
     input.route.geometry,
   );
   if (!positionProjection) {
-    return unavailable('route-geometry-missing');
+    return {
+      result: unavailable('route-geometry-missing'),
+      positionProjection: null,
+    };
   }
   if (
     positionProjection.distanceMeters >
     input.policy.routeMatchToleranceMeters
   ) {
-    return unavailable('position-off-route');
+    return {
+      result: unavailable('position-off-route'),
+      positionProjection,
+    };
   }
 
   const stopProjection = nearestRouteProjection(
@@ -219,33 +250,140 @@ export function calculateEta(input: EtaInput): EtaResult {
     input.route.geometry,
   );
   if (!stopProjection) {
-    return unavailable('route-geometry-missing');
+    return {
+      result: unavailable('route-geometry-missing'),
+      positionProjection,
+    };
   }
   if (stopProjection.distanceMeters > input.policy.routeMatchToleranceMeters) {
-    return unavailable('stop-not-on-route');
+    return {
+      result: unavailable('stop-not-on-route'),
+      positionProjection,
+    };
   }
 
   const remainingMeters =
     stopProjection.progressMeters - positionProjection.progressMeters;
   if (remainingMeters < -input.policy.stopReachedToleranceMeters) {
-    return unavailable('stop-passed');
+    return { result: unavailable('stop-passed'), positionProjection };
   }
   if (remainingMeters <= input.policy.stopReachedToleranceMeters) {
-    return unavailable('stop-reached');
+    return { result: unavailable('stop-reached'), positionProjection };
   }
   if (
     input.speedKmh === null ||
     !Number.isFinite(input.speedKmh) ||
     input.speedKmh <= 0
   ) {
-    return unavailable('speed-unavailable');
+    return { result: unavailable('speed-unavailable'), positionProjection };
   }
 
   const remainingDistanceKm = remainingMeters / 1000;
   return {
-    status: 'available',
-    minutes: Math.round((remainingDistanceKm / input.speedKmh) * 60),
-    remainingDistanceKm,
+    result: {
+      status: 'available',
+      minutes: Math.round((remainingDistanceKm / input.speedKmh) * 60),
+      remainingDistanceKm,
+      source: 'live-speed',
+    },
+    positionProjection,
+  };
+}
+
+export function calculateEta(input: EtaInput): EtaResult {
+  return evaluateEta(input).result;
+}
+
+export function calculateHistoryAssistedEta(
+  input: EtaInput,
+  historicalSegments: HistoricalEtaSegment[],
+): EtaResult {
+  const evaluation = evaluateEta(input);
+  if (
+    evaluation.result.status !== 'available' ||
+    !evaluation.positionProjection ||
+    !input.route ||
+    !input.selectedStop ||
+    input.speedKmh === null ||
+    input.speedKmh <= 0
+  ) {
+    return evaluation.result;
+  }
+
+  const orderedStops = [...input.route.stops].sort(
+    (first, second) => first.order - second.order,
+  );
+  const targetIndex = orderedStops.findIndex(
+    (stop) => stop.id === input.selectedStop?.id,
+  );
+  if (targetIndex < 0) return evaluation.result;
+
+  const stopProjections = orderedStops.map((stop) =>
+    nearestRouteProjection(stop.coordinate, input.route!.geometry),
+  );
+  if (
+    stopProjections.some(
+      (projection) =>
+        !projection ||
+        projection.distanceMeters > input.policy.routeMatchToleranceMeters,
+    )
+  ) {
+    return evaluation.result;
+  }
+
+  const nextStopIndex = stopProjections.findIndex(
+    (projection) =>
+      projection !== null &&
+      projection.progressMeters >
+        evaluation.positionProjection!.progressMeters +
+          input.policy.stopReachedToleranceMeters,
+  );
+  if (nextStopIndex < 0 || targetIndex <= nextStopIndex) {
+    return evaluation.result;
+  }
+
+  let historicalSeconds = 0;
+  for (let index = nextStopIndex; index < targetIndex; index += 1) {
+    const fromStop = orderedStops[index];
+    const toStop = orderedStops[index + 1];
+    const estimate = historicalSegments.find(
+      (segment) =>
+        segment.routeId === input.route?.id &&
+        segment.direction === input.route.direction &&
+        segment.fromStopId === fromStop.id &&
+        segment.toStopId === toStop.id &&
+        segment.fromSequence === fromStop.order &&
+        segment.toSequence === toStop.order &&
+        segment.toSequence === segment.fromSequence + 1 &&
+        Number.isFinite(segment.medianSeconds) &&
+        segment.medianSeconds > 0 &&
+        Number.isInteger(segment.sampleCount) &&
+        segment.minimumSampleCount > 0 &&
+        segment.sampleCount >= segment.minimumSampleCount,
+    );
+    if (!estimate) return evaluation.result;
+    historicalSeconds += estimate.medianSeconds;
+  }
+
+  const nextStopProjection = stopProjections[nextStopIndex];
+  if (!nextStopProjection) return evaluation.result;
+  const currentLegDistanceMeters = Math.max(
+    0,
+    nextStopProjection.progressMeters -
+      evaluation.positionProjection.progressMeters,
+  );
+  const liveSeconds =
+    (currentLegDistanceMeters / 1_000 / input.speedKmh) * 3_600;
+  const totalSeconds = liveSeconds + historicalSeconds;
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return evaluation.result;
+  }
+
+  return {
+    ...evaluation.result,
+    minutes: Math.round(totalSeconds / 60),
+    source: 'history-assisted',
+    historicalSegmentsUsed: targetIndex - nextStopIndex,
   };
 }
 

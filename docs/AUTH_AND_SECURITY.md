@@ -1,6 +1,6 @@
 # SmartTrack Authentication and Security Plan
 
-Status: Seven migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`; owner-reported database tests passed 82/82 foundation and 41/41 transportation assertions with cleanup confirmed. No Auth users were created. The app now uses a Supabase publishable key and Expo SecureStore-backed session persistence, restores Auth sessions, and resolves role/eligibility through `get_my_authorization()`. App integration is local and unverified against a provisioned account. Maintainer provisioning links an existing Auth identity to a trusted driver profile but does not create Auth users or enable signup. Student signup remains closed pending an approved exact domain and project-environment configuration.
+Status: Eight migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`; the local history/replay migration is not deployed. Owner-reported database tests for the deployed schema passed 82/82 foundation and 41/41 transportation assertions with cleanup confirmed. No Auth users were created. The app uses a Supabase publishable key and Expo SecureStore-backed session persistence. Student signup remains closed pending an approved exact domain and project-environment configuration.
 
 ## Authentication model
 
@@ -250,6 +250,15 @@ All app-callable RPC functions must `REVOKE EXECUTE ON FUNCTION ... FROM PUBLIC,
 - The client may collect driver GPS only after authorized active-trip start and must stop local collection immediately on trip end or authorization/permission loss. Student location is never collected.
 - Terminal trips reject subsequent writes.
 - Student projections exclude driver identity and private operational metadata.
+
+## Historical location access (local migration, not deployed)
+
+- Accepted samples are appended in the same transaction as the existing latest-position, receipt and Student projection updates; the `(trip_id, client_update_id)` key prevents duplicate history rows.
+- Raw-history table privileges are revoked from `PUBLIC`, `anon`, `authenticated` and `service_role`; RLS is enabled without direct-read policies. Authenticated Drivers use trusted RPCs restricted to their own completed trips. Maintainers use trusted RPCs with explicit environment checks.
+- Students have no raw-history RPC. Their eligible, currently permitted route request receives only aggregated adjacent-stop median seconds, sample count and threshold. The aggregate query excludes simulation/incomplete trips and requires the route direction and geometry/stop fingerprint to match.
+- Trip snapshots preserve the bus and route metadata, geometry and ordered stops that existed at trip start. Existing journeys are not backfilled.
+- The append-only guard blocks row update/delete and truncate. Retention duration remains TBD; automatic cleanup is not implemented. Storage growth and a future reviewed retention/deletion process remain operational considerations.
+- Historical ETA uses a five-completed-real-trip development minimum, 100-metre route matching and 50-metre stop-arrival tolerance. It combines live speed to the next stop with history medians for remaining segments and otherwise falls back to the existing deterministic live-speed ETA.
 
 ## Role escalation prevention
 

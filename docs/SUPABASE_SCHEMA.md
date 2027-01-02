@@ -1,6 +1,6 @@
 # SmartTrack Supabase PostgreSQL Schema Plan
 
-Status: seven migrations, including transportation migrations and two forward-only ambiguity corrections, are deployed only to development project `bdinqnoxrguzkkqrdesp`. Owner-reported pgTAP results are foundation 82/82 and transportation 41/41 passed with cleanup confirmed. The approved demo tracking policy (5-second interval, 30-second stale boundary, 60-second unavailable state), stale-write rejection, and eligible/assigned demo-route RLS were read back from the deployed database. Post-deployment schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`). No college domain, Auth users or demo accounts were added. The deployed schema persists the latest accepted location and temporary idempotency receipts only; the owner has approved history/replay, schedule management and CSV onboarding, but those objects/operations are not yet implemented. Retention and access rules remain TBD.
+Status: eight migrations are deployed only to development project `bdinqnoxrguzkkqrdesp`. The additional history/replay/ETA migration is prepared locally as `20270102180000_add_location_history_and_historical_eta.sql` and has not been applied. Owner-reported pgTAP results for the deployed schema are foundation 82/82 and transportation 41/41 passed with cleanup confirmed. Post-deployment schema lint remains unverified because CLI database authentication failed (SQLSTATE `28P01`). No migration from the current batch has been deployed. GPS history and replay are append-only and role/environment scoped; retention duration remains unresolved and no automatic deletion is planned.
 
 ## Design principles
 
@@ -10,7 +10,7 @@ Status: seven migrations, including transportation migrations and two forward-on
 - Reservation and trip states are enforced by constraints and `FOR UPDATE` transactional RPC functions.
 - `trips` and `reservations` contain private operational data.
 - Student tracking is exposed through `student_bus_tracking`, a separate projection with no driver identity or private trip metadata.
-- The currently deployed schema stores the latest valid location for each trip, not GPS history. Approved history and authorized replay require a forward migration only after retention, replay authorization/window and audit rules are specified and tested.
+- The deployed schema currently stores latest positions and retry receipts. The local forward migration adds append-only GPS history, exact route snapshots/fingerprints, authorized replay RPCs, and aggregate-only historical ETA RPCs. It does not backfill old trips or define automatic retention/deletion.
 - Analytics, seat/passenger reservations and student location collection remain out of scope.
 
 ## Custom enum types
@@ -296,7 +296,11 @@ Indexes:
 
 - PK `trip_id`.
 
-Persistent location history and authorized replay are now approved product scope, but no history table or replay RPC is deployed. Retention and replay authorization/window remain TBD and gate the forward migration.
+The local, unapplied migration adds an append-only `trip_location_history` table keyed by `(trip_id, client_update_id)`, with captured/received time, coordinates, optional accuracy/speed and mode. `upload_trip_location()` writes history atomically with the existing latest-position/projection/receipt operations; repeated IDs remain idempotent and invalid samples fail before any write. New trips snapshot their bus number, route metadata, ordered geometry/stops and a route fingerprint. Existing trips/history are not backfilled. The new schema and RPCs are not remotely tested or deployed.
+
+Raw history has no direct client grants. Authenticated Drivers can page through only their own completed trips and location samples; trusted maintainers use explicit environment-scoped RPCs. Students cannot retrieve raw history; they receive only adjacent-stop median travel-time aggregates for permitted routes, after at least five compatible completed real-trip observations per segment by default in development. Route matching tolerance is 100 metres and stop arrival tolerance is 50 metres. Simulation, incomplete journeys and route-version mismatches are excluded. History retention duration remains TBD; automatic deletion is not implemented.
+
+Indexes support `(trip_id, captured_at, client_update_id)` chronological retrieval and completed-trip queries. RLS is enabled with no direct raw-history or ETA-settings policies; grants are limited to authenticated RPC execution.
 
 Location receipt rules:
 
@@ -395,6 +399,7 @@ trips 1:1 trip_latest_locations
 buses 1:1 student_bus_tracking
 trips 1:N trip_completion_requests
 trips 1:N location_upload_receipts
+trips 1:N trip_location_history
 ```
 
 ## Relationship cardinality decisions pending approval

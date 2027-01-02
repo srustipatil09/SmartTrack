@@ -5,6 +5,7 @@ import { AppScaffold } from '../components/AppScaffold';
 import { InfoCard } from '../components/InfoCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { DriverTripOperations } from './DriverTripOperations';
+import { DriverTripHistory } from './DriverTripHistory';
 import { StudentLiveTracking } from './StudentLiveTracking';
 import type { AuthorizationProfile } from '../services/authorization';
 import {
@@ -108,10 +109,13 @@ function AuthenticatedDriverScreens({
       footerLabel="SmartTrack development environment. GPS tracking is not enabled yet."
       tabs={[
         { id: 'buses', label: 'Buses' },
-...(profile.role === 'driver'
-  ? [{ id: 'trips', label: 'Trips' }]
-  : []),
-{ id: 'profile', label: 'Profile' },
+        ...(profile.role === 'driver'
+          ? [
+              { id: 'trips', label: 'Trips' },
+              { id: 'history', label: 'History' },
+            ]
+          : []),
+        { id: 'profile', label: 'Profile' },
       ]}
       activeTab={tab}
       onSelectTab={setTab}
@@ -123,7 +127,10 @@ function AuthenticatedDriverScreens({
       ) : null}
       {tab === 'trips' && profile.role === 'driver' ? (
         <DriverTripOperations userId={profile.profile_id} />
-) : null}
+      ) : null}
+      {tab === 'history' && profile.role === 'driver' ? (
+        <DriverTripHistory />
+      ) : null}
       {tab === 'home' ? (
         <>
           <InfoCard title="Welcome to SmartTrack">
