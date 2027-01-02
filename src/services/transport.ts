@@ -217,16 +217,28 @@ export function cancelReservation(reservationId: string, requestId: string) {
 }
 
 export function startSimulationTrip(reservationId: string, requestId: string) {
+  return startTrip(reservationId, 'simulation', requestId);
+}
+
+export function startRealTrip(reservationId: string, requestId: string) {
+  return startTrip(reservationId, 'real', requestId);
+}
+
+function startTrip(
+  reservationId: string,
+  mode: 'real' | 'simulation',
+  requestId: string,
+) {
   return callMutation(
     'start_trip',
     {
       p_reservation_id: reservationId,
-      p_mode: 'simulation',
+      p_mode: mode,
       p_request_id: requestId,
     },
     (row) => {
       requireText(row, 'trip_id');
-      if (row.status !== 'active' || row.mode !== 'simulation') {
+      if (row.status !== 'active' || row.mode !== mode) {
         throw new Error('The SmartTrack service returned invalid trip state.');
       }
     },
@@ -265,6 +277,37 @@ export function uploadSimulationLocation(
     (row) => {
       if (row.accepted !== true) {
         throw new Error('The server did not acknowledge the demo position.');
+      }
+    },
+  );
+}
+
+export function uploadRealTripLocation(
+  tripId: string,
+  sample: {
+    latitude: number;
+    longitude: number;
+    capturedAt: number;
+    accuracyMeters: number | null;
+    speedKmh: number | null;
+  },
+  updateId: string,
+) {
+  return callMutation(
+    'upload_trip_location',
+    {
+      p_trip_id: tripId,
+      p_latitude: sample.latitude,
+      p_longitude: sample.longitude,
+      p_captured_at: new Date(sample.capturedAt).toISOString(),
+      p_accuracy_meters: sample.accuracyMeters,
+      p_speed_kmh: sample.speedKmh,
+      p_mode: 'real',
+      p_client_update_id: updateId,
+    },
+    (row) => {
+      if (row.accepted !== true) {
+        throw new Error('The server did not acknowledge the real location.');
       }
     },
   );

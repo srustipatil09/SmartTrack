@@ -26,6 +26,8 @@ import {
   resolveMyAuthorization,
   type AuthorizationProfile,
 } from './src/services/authorization';
+import { reconcileDriverState } from './src/services/transport';
+import { stopAndClearRealTracking } from './src/services/realLocationTracking';
 
 export default function App() {
   const [demoRole, setDemoRole] = useState<DemoRole | null>(null);
@@ -52,10 +54,22 @@ export default function App() {
     const stopAutoRefresh = startSupabaseAutoRefresh();
 
     const { data: listener } =
-      client.auth.onAuthStateChange((_event, nextSession) => {
+      client.auth.onAuthStateChange((event, nextSession) => {
         if (!active) return;
         setSession(nextSession);
         setInitializing(false);
+        if (!nextSession) {
+          if (event !== 'INITIAL_SESSION') {
+            setError(
+              'Your session ended and local GPS was stopped. Sign in again to reconcile any active trip with the server.',
+            );
+          }
+          void stopAndClearRealTracking().catch(() => {
+            if (active) {
+              setError('SmartTrack could not safely stop local GPS tracking.');
+            }
+          });
+        }
       });
 
     return () => {
@@ -172,6 +186,17 @@ export default function App() {
   async function signOut() {
     if (!supabaseClient) return;
 
+    if (profile?.role === 'driver') {
+      const currentTrip = await reconcileDriverState();
+      if (
+        currentTrip?.tripStatus === 'active' &&
+        currentTrip.mode === 'real'
+      ) {
+        throw new Error('End the active real trip before signing out.');
+      }
+    }
+
+    await stopAndClearRealTracking();
     const { error: signOutError } =
       await supabaseClient.auth.signOut({ scope: 'local' });
 

@@ -11,6 +11,7 @@ import { AppScaffold, type AppTab } from '../components/AppScaffold';
 import { InfoCard } from '../components/InfoCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { StatusBadge } from '../components/StatusBadge';
+import { SmartTrackMap } from '../components/SmartTrackMap';
 import {
   calculateEta,
   type EtaPolicy,
@@ -451,6 +452,30 @@ export function StudentLiveTracking({ email, onSignOut }: Props) {
                 </Text>
               ) : null}
               <PrimaryButton label="Switch bus" onPress={clearSelection} />
+            </InfoCard>
+
+            <InfoCard title="Bus location and route map">
+              <SmartTrackMap
+                key={currentRoute?.id ?? selectedBus.routeId}
+                route={currentRoute}
+                position={
+                  currentProjection?.latitude !== null &&
+                  currentProjection?.latitude !== undefined &&
+                  currentProjection.longitude !== null
+                    ? {
+                        latitude: currentProjection.latitude,
+                        longitude: currentProjection.longitude,
+                      }
+                    : null
+                }
+                positionLabel={
+                  trackingState.freshness === 'fresh'
+                    ? 'Current bus location'
+                    : 'Last known bus location'
+                }
+                selectedStopId={selectedStopId}
+                statusLabel={trackingState.label}
+              />
             </InfoCard>
 
             <InfoCard

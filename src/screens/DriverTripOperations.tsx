@@ -6,6 +6,10 @@ import * as Crypto from 'expo-crypto';
 import { InfoCard } from '../components/InfoCard';
 import { PrimaryButton } from '../components/PrimaryButton';
 import type { Route } from '../models/smartTrack';
+import { SmartTrackMap } from '../components/SmartTrackMap';
+import { getStudentTrackingDisplayState } from '../logic/trackingFreshness';
+import type { PersistedRealTripContext } from '../services/realTrackingContracts';
+import type { TrackingFreshnessPolicy } from '../logic/trackingFreshness';
 
 import {
   listPermittedBuses,
@@ -14,14 +18,25 @@ import {
   reserveBus,
   cancelReservation,
   startSimulationTrip,
+  startRealTrip,
   uploadSimulationLocation,
   endTrip,
   userSafeTransportError,
   type PermittedBus,
   type DriverTripState,
 } from '../services/transport';
+import {
+  completeRealTrip,
+  requestRealTrackingPrerequisites,
+  startOrResumeRealLocationTracking,
+  synchronizeLocalRealTracking,
+} from '../services/realLocationTracking';
 
-export function DriverTripOperations() {
+type Props = {
+  userId: string;
+};
+
+export function DriverTripOperations({ userId }: Props) {
   const [buses, setBuses] = useState<PermittedBus[]>([]);
   const [selectedBus, setSelectedBus] =
     useState<PermittedBus | null>(null);
@@ -35,6 +50,11 @@ export function DriverTripOperations() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pointIndex, setPointIndex] = useState(0);
+  const [realTracking, setRealTracking] = useState<{
+    context: PersistedRealTripContext | null;
+    taskRegistered: boolean;
+  }>({ context: null, taskRegistered: false });
+  const [freshnessNow, setFreshnessNow] = useState(0);
 
   const operationLock = useRef(false);
 
@@ -43,6 +63,12 @@ export function DriverTripOperations() {
 
     const current = await reconcileDriverState();
     setTripState(current);
+
+    const tracking = await synchronizeLocalRealTracking({
+      userId,
+      serverTrip: current,
+    });
+    setRealTracking(tracking);
 
     const availableBuses = await listPermittedBuses();
     setBuses(availableBuses);
@@ -57,7 +83,18 @@ export function DriverTripOperations() {
     }
 
     setReady(true);
-  }, []);
+  }, [userId]);
+
+  useEffect(() => {
+    if (tripState?.mode !== 'real' || tripState.tripStatus !== 'active') {
+      return;
+    }
+    const timer = setInterval(
+      () => setFreshnessNow(Date.now()),
+      1_000,
+    );
+    return () => clearInterval(timer);
+  }, [tripState?.mode, tripState?.tripStatus]);
 
   const refresh = useCallback(async () => {
     if (operationLock.current) return;
@@ -194,6 +231,48 @@ export function DriverTripOperations() {
     );
   }
 
+  function startRealGpsTrip() {
+    if (!tripState || tripState.reservationStatus !== 'reserved') return;
+    const reservationId = tripState.reservationId;
+
+    void performOperation(async () => {
+      const policy = await requestRealTrackingPrerequisites();
+      await startRealTrip(reservationId, Crypto.randomUUID());
+      const current = await reconcileDriverState();
+      if (
+        !current ||
+        current.tripStatus !== 'active' ||
+        current.mode !== 'real'
+      ) {
+        throw new Error(
+          'The server did not confirm the real trip. Refresh server state before retrying.',
+        );
+      }
+      await startOrResumeRealLocationTracking({
+        userId,
+        tripState: current,
+        policy,
+      });
+    }, 'Real trip and Android GPS tracking started.');
+  }
+
+  function retryRealGpsTracking() {
+    if (
+      !tripState ||
+      tripState.tripStatus !== 'active' ||
+      tripState.mode !== 'real'
+    ) return;
+
+    void performOperation(async () => {
+      const policy = await requestRealTrackingPrerequisites();
+      await startOrResumeRealLocationTracking({
+        userId,
+        tripState,
+        policy,
+      });
+    }, 'Android GPS tracking resumed.');
+  }
+
   async function sendNextPosition() {
     if (
       operationLock.current ||
@@ -239,19 +318,24 @@ export function DriverTripOperations() {
   function completeTrip() {
     if (!tripState?.tripId) return;
 
-    const tripId = tripState.tripId;
+    const currentTrip = tripState;
 
     Alert.alert(
       'End trip?',
-      'The trip will be completed and the bus released.',
+      currentTrip.mode === 'real'
+        ? 'GPS collection will stop. The bus is released only after the server confirms trip completion.'
+        : 'The trip will be completed and the bus released.',
       [
         { text: 'Continue trip', style: 'cancel' },
         {
-          text: 'End trip',
+          text: realTracking.context?.pendingEnd ? 'Retry completion' : 'End trip',
           style: 'destructive',
           onPress: () => {
             void performOperation(
-              () => endTrip(tripId, Crypto.randomUUID()),
+              () =>
+                currentTrip.mode === 'real'
+                  ? completeRealTrip(userId, currentTrip)
+                  : endTrip(currentTrip.tripId!, Crypto.randomUUID()),
               'Trip completed. Bus released.',
             );
           },
@@ -264,11 +348,13 @@ export function DriverTripOperations() {
     <>
       <InfoCard
         title="Driver trip operations"
-        subtitle="Development simulation"
+        subtitle="Development trips"
       >
         <Text>
-          Locations are simulated using stored route coordinates.
-          Actual GPS tracking is not enabled.
+          Simulation uploads stored route coordinates. Real mode requires
+          Android location permissions, enabled location services, and a
+          current GPS fix. Background updates cannot be guaranteed after a
+          force-stop or device reboot.
         </Text>
 
         <PrimaryButton
@@ -344,6 +430,12 @@ export function DriverTripOperations() {
           </Text>
 
           <Text>Direction: {route.direction}</Text>
+          <SmartTrackMap
+            route={route}
+            position={null}
+            positionLabel={null}
+            statusLabel="Route and ordered stops"
+          />
 
           {route.stops.map((stop) => (
             <Text key={stop.id}>
@@ -376,6 +468,12 @@ export function DriverTripOperations() {
               />
 
               <PrimaryButton
+                label="Start real GPS trip"
+                disabled={busy}
+                onPress={startRealGpsTrip}
+              />
+
+              <PrimaryButton
                 label="Cancel reservation"
                 disabled={busy}
                 onPress={cancelCurrentReservation}
@@ -390,6 +488,7 @@ export function DriverTripOperations() {
 
               {tripState.mode === 'simulation' && route ? (
                 <>
+                  <Text>Location source: SIMULATION</Text>
                   <Text>
                     Positions uploaded this session: {pointIndex}
                     {' / '}
@@ -411,8 +510,97 @@ export function DriverTripOperations() {
                 </>
               ) : null}
 
+              {tripState.mode === 'real' ? (
+                <>
+                  <Text>
+                    {realTracking.taskRegistered &&
+                    realTracking.context?.trackingEnabled
+                      ? getStudentTrackingDisplayState({
+                          hasProjection: true,
+                          tripActive: true,
+                          capturedAt:
+                            realTracking.context.lastUploadedSample?.capturedAt ??
+                            null,
+                          now: freshnessNow,
+                          policy: realTracking.context
+                            ? ({
+                                locationUpdateIntervalMs:
+                                  realTracking.context.locationUpdateIntervalMs,
+                                staleAfterMs: realTracking.context.staleAfterMs,
+                                unavailableAfterMs:
+                                  realTracking.context.unavailableAfterMs,
+                              } satisfies TrackingFreshnessPolicy)
+                            : null,
+                        }).label
+                      : realTracking.context?.pendingEnd
+                        ? 'Trip completion pending server acknowledgment'
+                        : 'GPS tracking is not active'}
+                  </Text>
+                  {realTracking.context?.lastUploadedSample ? (
+                    <Text>
+                      Last GPS upload:{' '}
+                      {new Date(
+                        realTracking.context.lastUploadedSample.capturedAt,
+                      ).toLocaleTimeString()}
+                    </Text>
+                  ) : null}
+                  {realTracking.context?.lastError ? (
+                    <Text>
+                      Tracking issue: {realTracking.context.lastError.replace(/_/g, ' ')}
+                    </Text>
+                  ) : null}
+                  <SmartTrackMap
+                    route={route}
+                    position={
+                      realTracking.context?.lastUploadedSample
+                        ? {
+                            latitude:
+                              realTracking.context.lastUploadedSample.latitude,
+                            longitude:
+                              realTracking.context.lastUploadedSample.longitude,
+                          }
+                        : null
+                    }
+                    positionLabel="Last GPS-reported bus location"
+                    statusLabel={
+                      realTracking.taskRegistered
+                        ? 'Real GPS • current sample status shown above'
+                        : 'Real GPS tracking unavailable'
+                    }
+                  />
+                  {!realTracking.context?.pendingEnd ? (
+                    <PrimaryButton
+                      label={
+                        realTracking.taskRegistered
+                          ? 'Refresh GPS status'
+                          : 'Retry / resume GPS tracking'
+                      }
+                      disabled={busy}
+                      onPress={retryRealGpsTracking}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+
+              {tripState.mode === 'simulation' && route ? (
+                <SmartTrackMap
+                  route={route}
+                  position={
+                    pointIndex > 0
+                      ? route.geometry[pointIndex - 1] ?? null
+                      : null
+                  }
+                  positionLabel="Simulated bus position"
+                  statusLabel="SIMULATION • route coordinate, not live GPS"
+                />
+              ) : null}
+
               <PrimaryButton
-                label="End trip"
+                label={
+                  realTracking.context?.pendingEnd
+                    ? 'Retry trip completion'
+                    : 'End trip'
+                }
                 disabled={busy}
                 onPress={completeTrip}
               />

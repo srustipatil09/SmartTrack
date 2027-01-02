@@ -122,7 +122,7 @@ function AuthenticatedDriverScreens({
         </InfoCard>
       ) : null}
       {tab === 'trips' && profile.role === 'driver' ? (
-  <DriverTripOperations />
+        <DriverTripOperations userId={profile.profile_id} />
 ) : null}
       {tab === 'home' ? (
         <>
